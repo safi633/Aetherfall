@@ -1,0 +1,62 @@
+// Stage 1C: every button on every screen is text/icon only, >= 48 px, title font, no box.
+import { open, shot } from "./lib.mjs";
+import { mkdirSync } from "fs";
+mkdirSync("test-shots", { recursive: true });
+const phone = process.argv[2] === "phone";
+const tag = phone ? "phone" : "pc";
+const { browser, page, errors } = await open({ phone, width: phone ? 844 : 960, height: phone ? 390 : 540, quality: "low" });
+await page.evaluate(() => window.__game.debug.setHeadless(true));
+let bad = [];
+const audit = async (name, pic = false) => {
+  await page.waitForTimeout(350);
+  const r = await page.evaluate(() => [...document.querySelectorAll("button")].filter((b) => b.offsetParent !== null && !b.classList.contains("screen")).map((b) => {
+    const s = getComputedStyle(b), q = b.getBoundingClientRect();
+    return { t: b.getAttribute("aria-label") || b.textContent.trim().slice(0, 24), border: parseFloat(s.borderTopWidth) || 0, bg: s.backgroundColor, bgi: s.backgroundImage, h: b.offsetHeight, w: b.offsetWidth, font: s.fontFamily };
+  }));
+  const fails = r.filter((b) => b.border > 0 || b.bg !== "rgba(0, 0, 0, 0)" || b.bgi !== "none" || b.h < 47.5 || b.w < 47.5 || !/Cinzel/i.test(b.font));
+  console.log(`${fails.length ? "FAIL" : "PASS"} | ${tag} ${name} | ${r.length} buttons${fails.length ? " | " + JSON.stringify(fails.slice(0, 4)) : ""}`);
+  bad.push(...fails);
+  if (pic) await shot(page, `test-shots/${tag}-${name}.png`);
+};
+const tap = (sel) => (phone ? page.tap(sel) : page.click(sel));
+await (phone ? page.tap(".screen.title") : page.keyboard.press("Enter"));
+await page.waitForTimeout(800);
+await page.click('button:has-text("Return to fullscreen")', { timeout: 1500 }).catch(() => {});
+await page.waitForSelector(".menu");
+await audit("menu", true);
+await tap('.menu .item:has-text("Settings")');
+await audit("settings-controls");
+for (const t of ["Graphics", "HUD", "Audio"]) {
+  await tap(`.tabs button:has-text("${t}")`);
+  await audit("settings-" + t.toLowerCase(), t === "Graphics");
+}
+await tap('.panel header button');
+await tap('.menu .item:has-text("Controls")');
+await audit("controls");
+await tap('.panel header button');
+await tap('.menu .item:has-text("Character")');
+await page.waitForSelector(".selector");
+await audit("character", !phone);
+await tap('.selector button:has-text("Back")');
+await tap('.menu .item:has-text("New Game")');
+await tap(".selector .btn.primary");
+await page.waitForFunction(() => window.__game.debug.state().mode === "play");
+await page.evaluate(() => { const D = window.__game.debug; D.setPeaceful(true); D.setHeadless(false); });
+await page.waitForTimeout(2500);
+await audit("hud", true);
+await page.evaluate(() => window.__game.debug.setHeadless(true));
+await (phone ? page.tap('[data-hud="map"] button') : page.keyboard.press("KeyM"));
+await page.waitForSelector(".fullmap");
+await audit("map", true);
+await tap('.panel header button');
+await (phone ? page.tap('[data-hud="pause"] button') : page.keyboard.press("KeyP"));
+await audit("pause");
+await tap('.stack button:has-text("Restart")');
+await audit("dialog");
+await tap('.panel button:has-text("Cancel")');
+await tap('.stack button:has-text("Settings")');
+await tap('.tabs button:has-text("HUD")');
+await tap('button:has-text("Edit HUD")');
+await audit("hud-editor", true);
+console.log(tag, "failing buttons:", bad.length, "errors", errors.slice(0, 4));
+await browser.close();

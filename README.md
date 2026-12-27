@@ -1,0 +1,97 @@
+# Aetherfall — The Five Seals (v3.0)
+
+## Run
+    npm install
+    npm run dev          # development
+    npm run build        # release build in dist/
+    npm run preview      # serve the release build locally
+
+## Round 4
+New: Cloudfall Keep on the waterfall isle; lava river to the sea; skinned characters; "Reduce flashes".
+New files: `src/skin.ts`, `src/render/passcull.ts`, `tests/{round4,stage2ui,measure,renders,view,sheet-heroes}.mjs`, `tests/watch.sh`.
+Checks: `npx vite build --mode test --outDir dist-test`, then `bash tests/watch.sh node tests/round4.mjs`
+(also `features.mjs`, `stage2ui.mjs pc|phone`, `renders.mjs <view>`, `measure.mjs <label> x <spot>`). One at a time.
+
+## Deploy
+1. `npm run build`
+2. Optional hardening: `node scripts/harden.mjs` (replaces `script-src 'unsafe-inline'` with script hashes).
+3. Upload **everything** in `dist/` to an HTTPS static host (needed for Home Screen install). `_headers`
+   is read by Netlify and Cloudflare Pages; on other hosts set the same headers in the server config.
+
+## Test
+    npx playwright install --with-deps chromium
+    bash tests/all.sh                  # every suite, one at a time
+    node tests/visual.mjs a|b          # screenshot sheets
+    node tests/closeups.mjs            # dragon, swim, lava, snow, sword
+    node tests/turnaround.mjs          # hero front / side / back
+    node tests/compare.mjs <old index.html> <new dist-test/index.html>
+Test hooks exist only in `vite build --mode test --outDir dist-test`; the release build has none.
+
+## Controls
+**PC** (rebindable except Esc and Alt): WASD move · mouse look · Space jump / swim up / surface · left click attack
+(3-hit combo) · right click block · Shift sprint / fast swim · E interact · Q Power Blast · F trample leap ·
+R dash · C dive · M map · Esc or P pause · hold Alt for the cursor.
+
+**Phone** (landscape): left half joystick, right half camera. Attack, Jump/Rise, Blast, Sprint, Use, Block/Dive,
+Leap, Dash, Map, Pause. Layout editable in Settings → HUD.
+
+**Boats** (three, beached on the shore): E board/leave · move to sail and steer · attack = cannon · Q = harpoon.
+**Gorge and rope bridge:** east of Mirrormere.
+
+**Settings:** quality Low / Medium / High, frame rate, camera shake, blood effects, minimap rotation, sound.
+
+## What is where
+| Area | Where to find it |
+|---|---|
+| Storm Dragon lair | far south of the Crossroads (map marker). It circles until you come close |
+| Frozen lake, igloos | far west, in the snow |
+| Lava river, bridges, stepping stones | north of the east side, below Infernum |
+| Day length and other tunables | `src/config.ts` |
+
+## Items per biome
+| Biome | Terrain and plants | Props and landmarks | Weather | Enemy / hazard |
+|---|---|---|---|---|
+| Verdant Reach | grass, oaks, birches, flower meadows | three lit cottages, ruined columns, broken amphitheatre | passing showers, drifting pollen | Shade Soldier; brambles slow and scratch |
+| Frostveil Peaks | snow that builds up, snowy pines | snowmen, igloos, ice crystals, icicles, frozen lake, campfires | wind-blown snow, footprints | Frost Wraith; slippery ice, freezing water |
+| Ashen Wastes | dark ash, charred trees | obsidian, vents, bone piles, braziers, chains, ruined dark gate | ash fall, rising embers | Cinder Revenant; lava river and pools |
+| Elysian Gardens | teal grass, blossom trees | flower arches, moon fountain, winged statues | falling petals | Thorn Warden; sleep blooms drain stamina |
+
+The game has no desert biome, so none was added.
+
+## Changes in 3.0
+New: `config.ts`, `env.ts` (day/night, snow and moonlight shading), `biomes.ts`, `heroes.ts`, `drake.ts`,
+`gore.ts`, `mapcapture.ts`, `ui/Selector.tsx`, `scripts/harden.mjs`, `public/_headers`, and the tests
+`update / security / soak / compare / visual / closeups / turnaround / smoke / all`.
+Changed: `game.ts`, `anim.ts`, `world.ts`, `land.ts`, `castle.ts`, `models.ts` (old dragon removed), `sky.ts`,
+`water.ts`, `audio.ts`, `settings.ts`, `App.tsx`, `main.tsx`, `index.css`, `index.html`, `ui/Hud.tsx`,
+`ui/Menus.tsx`, `ui/MapView.tsx`, existing tests, `package.json` (vite 7.3.8, playwright 1.55.1, exact versions).
+
+## Assumptions
+- The pyramid mountains were replaced by sea and clifftops; the playable square and castle heights are unchanged.
+- Doors and the portcullis are fully automatic, so their "Open/Close" prompt is gone.
+- The dragon replaces the old ambient one. It is an optional boss and stays dead once killed (saved).
+- The original knight is still selectable as a third hero. It has no shield model, as before.
+- One lava river plus pools; "crossings on every river" means two bridges and one set of stepping stones.
+- Night is deliberately brighter than realistic so it stays playable.
+
+## Known limits
+- **Not tested on real hardware.** All runs used headless Chromium with software rendering (no GPU), so the
+  60 FPS / 30 FPS targets are unverified. Sounds were triggered but not heard.
+- Characters and dragon are procedural (built in code), a low-poly interpretation of the references rather
+  than sculpted copies. Arm tattoos and armour engraving are simplified to raised lines.
+- Cape and skirt follow the legs with simple rules, not cloth physics; some poses may clip slightly.
+- Low-detail hero models are used on the Low preset; there is no distance-based hero or dragon LOD.
+- No new fireplaces; fire light comes from torches, campfires, braziers and lit windows.
+- Assets are generated in code, so there is no texture or model compression step, and no asset streaming
+  (scenery is chunked and distance-culled).
+- The default build keeps `'unsafe-inline'` scripts because it is one HTML file; run `scripts/harden.mjs`.
+- A browser game's code and save data can be read and changed by players. Saves are validated so that edits
+  cannot crash the game or run code, but cheating cannot be prevented.
+
+## Check on your own phone
+1. Frame rate in the snow, at night, and during the dragon fight (the pause menu shows FPS).
+2. Rotate, fullscreen, "Return to fullscreen", and Home Screen install on iPhone.
+3. Move, look and attack at the same time; the buttons stay clear of the notch and home bar.
+4. Sound: doors, sword hits, roar, fire, thunder, lava.
+5. Sword and shield in idle, run, block and swim for both new heroes.
+6. Twenty minutes of play: heat, battery, stutters.
