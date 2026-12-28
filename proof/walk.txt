@@ -1,0 +1,114 @@
+--- values are effective music volume in % of full scale (default 80% x distance) ---
+verdant centre         (     0,   -20) verdant  track=world rule=   80%  world=   80%  snow=    0%  pos w=35.1 s=0
+PASS verdant centre is the full chosen volume 80%
+snow centre            (   -68,   -49) snow     track=snow  rule=   80%  world=  0.1%  snow= 79.9%  pos w=37.3 s=2.5
+PASS snow centre is the full chosen volume 79.9%
+ashen centre           (    74,   -53) ashen    track=world rule=   80%  world= 79.9%  snow=  0.1%  pos w=39.8 s=4.7
+PASS ashen centre is the full chosen volume 79.9%
+elysian centre         (   -56,    56) elysian  track=world rule=   80%  world=   80%  snow=    0%  pos w=42.5 s=4.7
+PASS elysian centre is the full chosen volume 80%
+--- walking snow>verdant ---
+snow>verdant start     (   -52,   -45) snow     track=snow  rule= 54.2%  world=  0.1%  snow= 54.2%  pos w=44.7 s=7.2
+snow>verdant 1/9       ( -47.5,   -45) snow     track=snow  rule= 42.3%  world=    0%  snow= 42.4%  pos w=44.7 s=9
+snow>verdant 2/9       ( -43.2,   -45) snow     track=snow  rule= 30.6%  world=    0%  snow= 30.6%  pos w=44.7 s=10.6
+snow>verdant 3/9       ( -38.6,   -45) snow     track=snow  rule= 18.5%  world=    0%  snow= 18.8%  pos w=44.7 s=12.3
+snow>verdant 4/9       ( -33.8,   -45) snow     track=snow  rule=  8.9%  world=    0%  snow=  8.8%  pos w=44.7 s=13.9
+snow>verdant 5/9       ( -29.2,   -45) snow     track=snow  rule=  2.2%  world=    0%  snow=  2.2%  pos w=44.7 s=15.6
+snow>verdant 6/9       ( -24.5,   -45) verdant  track=snow  rule=    0%  world=    0%  snow=    0%  pos w=44.7 s=17.2
+snow>verdant 7/9       ( -19.6, -44.8) verdant  track=world rule=  4.1%  world=  3.6%  snow=    0%  pos w=46.3 s=18.9
+snow>verdant 8/9       ( -15.1,   -45) verdant  track=world rule= 11.2%  world= 11.2%  snow=    0%  pos w=48 s=19.5
+snow>verdant 9/9       ( -10.5,   -45) verdant  track=world rule= 19.8%  world= 20.3%  snow=    0%  pos w=49.6 s=19.5
+PASS snow>verdant: walked into the other biome snow -> verdant
+PASS snow>verdant: quietest near the border start 54.2% min 0% end 20.3%
+PASS snow -> world swaps tracks 
+--- walking ashen>verdant ---
+ashen>verdant start    (    51,   -31) ashen    track=world rule= 11.9%  world= 12.2%  snow=    0%  pos w=52.2 s=19.5
+ashen>verdant 1/6      (  47.6,   -31) ashen    track=world rule=  6.1%  world=  6.1%  snow=    0%  pos w=53.9 s=19.5
+ashen>verdant 2/6      (  43.6,   -31) ashen    track=world rule=  1.4%  world=  1.4%  snow=    0%  pos w=55.5 s=19.5
+ashen>verdant 3/6      (  39.6,   -31) verdant  track=world rule=  0.1%  world=  0.1%  snow=    0%  pos w=57.2 s=19.5
+ashen>verdant 4/6      (  35.6,   -31) verdant  track=world rule=  2.6%  world=    2%  snow=    0%  pos w=58.8 s=19.5
+ashen>verdant 5/6      (  31.5,   -31) verdant  track=world rule=  8.2%  world=  7.7%  snow=    0%  pos w=60.5 s=19.5
+ashen>verdant 6/6      (  27.5,   -31) verdant  track=world rule= 16.1%  world= 15.9%  snow=    0%  pos w=62.1 s=19.5
+PASS ashen>verdant: walked into the other biome ashen -> verdant
+PASS ashen>verdant: quietest near the border start 12.2% min 0.1% end 15.9%
+PASS ashen>verdant: stays on world.mp3, position carries on 
+--- walking elysian>verdant ---
+elysian>verdant start  (   -40,    32) elysian  track=world rule= 18.8%  world= 18.4%  snow=    0%  pos w=64.7 s=19.5
+elysian>verdant 1/7    ( -36.8,  32.1) elysian  track=world rule= 12.2%  world= 11.9%  snow=    0%  pos w=66.5 s=19.5
+elysian>verdant 2/7    ( -33.1,    32) elysian  track=world rule=  5.4%  world=  5.2%  snow=    0%  pos w=68.1 s=19.5
+elysian>verdant 3/7    ( -29.4,  31.7) elysian  track=world rule=    1%  world=  0.9%  snow=    0%  pos w=69.8 s=19.5
+elysian>verdant 4/7    ( -25.7,  31.9) verdant  track=world rule=  0.2%  world=  0.1%  snow=    0%  pos w=71.4 s=19.5
+elysian>verdant 5/7    ( -21.8,  31.6) verdant  track=world rule=  1.7%  world=  1.6%  snow=    0%  pos w=73.1 s=19.5
+elysian>verdant 6/7    ( -18.2,    32) verdant  track=world rule=  4.1%  world=  4.1%  snow=    0%  pos w=74.8 s=19.5
+elysian>verdant 7/7    ( -14.6,    32) verdant  track=world rule=  7.2%  world=  7.3%  snow=    0%  pos w=76.4 s=19.5
+PASS elysian>verdant: walked into the other biome elysian -> verdant
+PASS elysian>verdant: quietest near the border start 18.4% min 0.1% end 7.3%
+PASS elysian>verdant: stays on world.mp3, position carries on 
+--- walking verdant>ashen ---
+verdant>ashen start    (    18,   -44) verdant  track=world rule= 29.2%  world= 30.2%  snow=    0%  pos w=79 s=19.5
+verdant>ashen 1/8      (  22.2, -44.2) verdant  track=world rule= 21.2%  world= 21.8%  snow=    0%  pos w=80.7 s=19.5
+verdant>ashen 2/8      (    27, -44.5) verdant  track=world rule= 12.7%  world= 12.9%  snow=    0%  pos w=82.3 s=19.5
+verdant>ashen 3/8      (  31.8, -44.7) verdant  track=world rule=  5.3%  world=  5.5%  snow=    0%  pos w=84 s=19.5
+verdant>ashen 4/8      (  36.5,   -45) verdant  track=world rule=  1.1%  world=    1%  snow=    0%  pos w=85.6 s=19.5
+verdant>ashen 5/8      (  41.3, -45.5) ashen    track=world rule=  0.3%  world=  0.6%  snow=    0%  pos w=87.3 s=19.5
+verdant>ashen 6/8      (    46, -45.5) ashen    track=world rule=  5.4%  world=  5.5%  snow=    0%  pos w=89 s=19.5
+verdant>ashen 7/8      (  50.8, -45.7) ashen    track=world rule= 16.4%  world= 16.5%  snow=    0%  pos w=90.6 s=19.5
+verdant>ashen 8/8      (  55.5,   -46) ashen    track=world rule= 30.8%  world= 31.5%  snow=    0%  pos w=92.3 s=19.5
+PASS verdant>ashen: walked into the other biome verdant -> ashen
+PASS verdant>ashen: quietest near the border start 30.2% min 0.6% end 31.5%
+PASS verdant>ashen: stays on world.mp3, position carries on 
+--- centre to edge ---
+snow 0% to edge        (   -68,   -49) snow     track=snow  rule=   80%  world=    0%  snow= 79.9%  pos w=94.5 s=22
+snow 25% to edge       ( -57.2,   -49) snow     track=snow  rule= 67.5%  world=    0%  snow= 67.5%  pos w=94.5 s=24.6
+snow 50% to edge       ( -46.5,   -49) snow     track=snow  rule=   40%  world=    0%  snow=   40%  pos w=94.5 s=27.2
+snow 75% to edge       ( -35.7,   -49) snow     track=snow  rule= 12.5%  world=    0%  snow= 12.5%  pos w=94.5 s=29.8
+snow 90% to edge       ( -29.3,   -49) snow     track=snow  rule=  2.2%  world=    0%  snow=  2.2%  pos w=94.5 s=32.4
+snow 99% to edge       ( -25.4,   -49) snow     track=snow  rule=    0%  world=    0%  snow=  0.1%  pos w=94.5 s=35
+PASS snow: fades from full to silent 79.9 > 67.5 > 40 > 12.5 > 2.2 > 0.1
+ashen 0% to edge       (    74,   -53) ashen    track=world rule=   80%  world= 79.9%  snow=    0%  pos w=97 s=37.2
+ashen 25% to edge      (  65.1,   -53) ashen    track=world rule= 66.4%  world= 67.1%  snow=    0%  pos w=99.7 s=37.2
+ashen 50% to edge      (  56.2,   -53) ashen    track=world rule= 38.2%  world= 38.8%  snow=    0%  pos w=102.3 s=37.2
+ashen 75% to edge      (  47.4,   -53) ashen    track=world rule= 11.3%  world= 11.2%  snow=    0%  pos w=104.9 s=37.2
+ashen 90% to edge      (    42,   -53) ashen    track=world rule=  2.2%  world=  1.7%  snow=    0%  pos w=107.5 s=37.2
+ashen 99% to edge      (  38.8,   -53) ashen    track=world rule=    0%  world=    0%  snow=    0%  pos w=110.1 s=37.2
+PASS ashen: fades from full to silent 79.9 > 67.1 > 38.8 > 11.2 > 1.7 > 0
+elysian 0% to edge     (   -56,    56) elysian  track=world rule=   80%  world= 79.9%  snow=    0%  pos w=112.7 s=37.2
+elysian 25% to edge    ( -48.7,    56) elysian  track=world rule= 67.5%  world= 67.3%  snow=    0%  pos w=115.3 s=37.2
+elysian 50% to edge    ( -41.4,    56) elysian  track=world rule= 40.2%  world= 39.4%  snow=    0%  pos w=117.9 s=37.2
+elysian 75% to edge    (   -34,    56) elysian  track=world rule= 12.3%  world= 11.9%  snow=    0%  pos w=120.5 s=37.2
+elysian 90% to edge    ( -29.6,    56) elysian  track=world rule=  2.3%  world=  1.9%  snow=    0%  pos w=123.1 s=37.2
+elysian 99% to edge    (   -27,    56) elysian  track=world rule=  0.1%  world=  0.1%  snow=    0%  pos w=125.7 s=37.2
+PASS elysian: fades from full to silent 79.9 > 67.3 > 39.4 > 11.9 > 1.9 > 0.1
+verdant 0% to edge     (     0,   -20) verdant  track=world rule=   80%  world= 79.9%  snow=    0%  pos w=128.3 s=37.2
+verdant 25% to edge    (   9.9,   -20) verdant  track=world rule= 66.8%  world=   67%  snow=    0%  pos w=130.9 s=37.2
+verdant 50% to edge    (  19.8,   -20) verdant  track=world rule= 38.4%  world= 38.6%  snow=    0%  pos w=133.5 s=37.2
+verdant 75% to edge    (  29.7,   -20) verdant  track=world rule=   11%  world= 10.9%  snow=    0%  pos w=136.2 s=37.2
+verdant 90% to edge    (  35.6,   -20) verdant  track=world rule=  1.8%  world=  1.7%  snow=    0%  pos w=138.8 s=37.2
+verdant 99% to edge    (  39.2,   -20) verdant  track=world rule=    0%  world=    0%  snow=    0%  pos w=141.4 s=37.2
+PASS verdant: fades from full to silent 79.9 > 67 > 38.6 > 10.9 > 1.7 > 0
+--- hysteresis at the snow border ---
+settle                 ( -14.8,   -45) verdant  track=world rule= 11.7%  world= 11.9%  snow=    0%  pos w=143.4 s=37.2
+wobble -2 m            ( -26.8,   -45) snow     track=world rule=  0.5%  world=  2.6%  snow=    0%  pos w=144 s=37.2
+wobble +2 m            ( -22.8,   -45) verdant  track=world rule=  0.9%  world=  1.1%  snow=    0%  pos w=144.6 s=37.2
+wobble -2 m            ( -26.8,   -45) snow     track=world rule=  0.5%  world=  0.2%  snow=    0%  pos w=145.2 s=37.2
+wobble +2 m            ( -22.8,   -45) verdant  track=world rule=  0.9%  world=  0.7%  snow=    0%  pos w=145.8 s=37.2
+wobble -2 m            ( -26.8,   -45) snow     track=world rule=  0.5%  world=  0.2%  snow=    0%  pos w=146.4 s=37.2
+wobble +2 m            ( -22.8,   -45) verdant  track=world rule=  0.9%  world=  0.7%  snow=    0%  pos w=147 s=37.2
+settle                 ( -36.8,   -45) snow     track=snow  rule= 14.5%  world=    0%  snow= 14.6%  pos w=149 s=39.1
+wobble -2 m            ( -26.8,   -45) snow     track=snow  rule=  0.5%  world=    0%  snow=  3.2%  pos w=149.3 s=39.7
+wobble +2 m            ( -22.8,   -45) verdant  track=snow  rule=  0.9%  world=    0%  snow=  0.6%  pos w=149.3 s=40.4
+wobble -2 m            ( -26.8,   -45) snow     track=snow  rule=  0.5%  world=    0%  snow=  0.4%  pos w=149.3 s=41
+wobble +2 m            ( -22.8,   -45) verdant  track=snow  rule=  0.9%  world=    0%  snow=  0.1%  pos w=149.3 s=41.6
+wobble -2 m            ( -26.8,   -45) snow     track=snow  rule=  0.5%  world=    0%  snow=  0.3%  pos w=149.3 s=42.2
+wobble +2 m            ( -22.8,   -45) verdant  track=snow  rule=  0.9%  world=    0%  snow=  0.1%  pos w=149.3 s=42.8
+PASS no track flicker within 2 m of the border (both directions) switches=0
+6 m into snow          ( -30.8,   -45) snow     track=snow  rule=  4.2%  world=    0%  snow=  3.9%  pos w=149.3 s=44.4
+PASS switches once clearly past the border 
+6 m out of snow        ( -18.8,   -45) verdant  track=world rule=  5.2%  world=  4.8%  snow=  0.1%  pos w=0.9 s=46
+PASS and back once clearly out 
+verdant centre         (     0,   -20) verdant  track=world rule=   80%  world= 79.9%  snow=    0%  pos w=3.4 s=46.7
+PASS teleport: smooth crossfade 1/0 0.87/0.13 0.6/0.4 0.42/0.58 0.3/0.7 0.21/0.79 0.15/0.85 0.1/0.9
+PASS tracks never both at full max world+snow gain 1.00
+PASS game volume matches the brute-force rule max difference 1.2 points of 100
+PASS no page errors 
+ALL PASSED

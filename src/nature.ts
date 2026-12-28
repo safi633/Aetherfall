@@ -295,6 +295,10 @@ export function makeTreeVariants(): TreeVariant[] {
   return v;
 }
 
+/** Ridged noise shared by the boulders and the floating island cliffs. */
+export const ridge = (x: number, y: number, z: number, seed: number) =>
+  1 - abs(sin(x * 3.1 + seed) * cos(z * 2.7 + seed * 1.3) + 0.5 * sin(y * 4.1 + seed * 0.7));
+
 /** Natural boulders: noisy, ridged, flat-bottomed. */
 function rockGeo(seed: number, sx: number, sy: number, sz: number, lod: boolean, tint: number): BG {
   let g: BG = new T.IcosahedronGeometry(1, lod ? 1 : 2);
@@ -307,8 +311,7 @@ function rockGeo(seed: number, sx: number, sy: number, sz: number, lod: boolean,
     const x = p.getX(i),
       y = p.getY(i),
       z = p.getZ(i);
-    const ridge = 1 - abs(sin(x * 3.1 + seed) * cos(z * 2.7 + seed * 1.3) + 0.5 * sin(y * 4.1 + seed * 0.7));
-    const k = 0.72 + 0.2 * ridge + 0.1 * sin(x * 7 + y * 5 + z * 6 + seed * 3);
+    const k = 0.72 + 0.2 * ridge(x, y, z, seed) + 0.1 * sin(x * 7 + y * 5 + z * 6 + seed * 3);
     let px = x * sx * k,
       py = y * sy * k,
       pz = z * sz * k;

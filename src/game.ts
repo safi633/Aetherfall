@@ -5,13 +5,14 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { Sfx } from "./audio";
+import { Music } from "./music";
 import { createOcean } from "./ocean";
 import { createShips } from "./ships";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { createAtmosPass, GradeShader } from "./render/post";
 import { createEnvMap, heroSurfaces, moss, foil } from "./render/surfaces";
 import { renderReflection } from "./render/reflect";
-import { createBoulders, createFrost, createSkyBolts, createCape, plantFeet, createImpostors } from "./render/extras";
+import { createBoulders, createFrost, createSkyBolts, plantFeet, createImpostors } from "./render/extras";
 import { createGorge } from "./gorge";
 import { cullPass, restorePass } from "./render/passcull";
 import { inGorge } from "./world";
@@ -38,6 +39,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { SaveData, Settings } from "./settings";
 import { Particles, Rings, Trail, createOrb, pointScale } from "./fx";
 import { GUARD_HOME, landscape } from "./land";
+import { createCape } from "./render/cape";
 import { knight, type Rig } from "./models";
 import { Mover, PLAYER_CFG, type MoverCfg } from "./physics";
 import {
@@ -98,6 +100,7 @@ export type Hooks = { status: (s: Status) => void; save: (s: SaveData) => void; 
 export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks, initialSettings: Settings) {
   installEnvShading();
   let settings = initialSettings;
+  const coarse = matchMedia("(pointer: coarse)").matches; // phones and tablets
   const renderer = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
@@ -118,6 +121,11 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new T.Vector2(256, 256), 0.32, 0.45, 1.25);
   composer.addPass(bloom);
+  if (coarse) {
+    // bloom is a soft glow: smaller buffers look the same and cost far less fill
+    const full = bloom.setSize.bind(bloom);
+    bloom.setSize = (w, h) => full(Math.round(w * 0.65), Math.round(h * 0.65));
+  }
   composer.addPass(new OutputPass());
   const refraction = new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType });
   // Quality is never lowered behind the player's back. A device that cannot hold
@@ -132,7 +140,8 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     const w = canvas.clientWidth || innerWidth,
       h = canvas.clientHeight || innerHeight;
     const q = settings.quality;
-    const cap = q === "low" ? 0.75 : q === "medium" ? 1.35 : 2;
+    // phones have far more pixels than the eye can separate at arm's length: High caps at 1.5x (compared by screenshot)
+    const cap = q === "low" ? 0.75 : q === "medium" ? (coarse ? 1.2 : 1.35) : coarse ? 1.5 : 2;
     const pixels = q === "low" ? 800000 : q === "medium" ? 1700000 : 3200000;
     const pr = (settings.saver ? 0.75 : 1) * min(q === "low" ? min(devicePixelRatio, 1) * cap : min(devicePixelRatio, cap), Math.sqrt(pixels / (w * h)));
     renderer.setPixelRatio(pr);
@@ -172,9 +181,18 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   land.water.uniforms.uRefr.value = refraction.texture;
   createOcean(scene, initialSettings.quality === "low" ? 0.55 : 1);
   const sfx = new Sfx();
+  const music = new Music(() => sfx.context(), initialSettings);
+  sfx.onLoud = () => music.duck();
   let heroId: HeroId = settings.hero;
   let heroDetail = settings.quality === "low" ? 0.4 : 1;
   let hero = heroRig(scene, heroId, heroDetail);
+  const cape = createCape(scene);
+  let capeGust: number | null = null; // test override
+  const capeEnv = () => ({
+    grounded: heroMover.grounded,
+    swimming,
+    wind: capeGust ?? (area.includes("Frost") ? 3.2 : ships.driven >= 0 ? 2.2 : 0.7 + 0.5 * sin(t * 0.31)),
+  });
   let heroAnim = new Animator(hero);
   // Fresnel rim light so characters read clearly against the world
   function rim(mat: T.MeshStandardMaterial, color: T.Color, strength = 0.55) {
@@ -198,6 +216,10 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   };
   dress(hero.mat, 1);
   moss(castleMaterials().stone);
+  env.add(land.isles.material, 0.4); // sky and ground bounce on the island cliffs
+  // the waterfall isle's pool: a second, small reflection drawn only when close
+  const poolView = new T.Sphere(land.falls.pool, 4),
+    poolNear = new T.Vector3(land.falls.pool.x, land.falls.pool.y, land.falls.pool.z);
   const shade = new T.Mesh(
     new T.CircleGeometry(0.5, 20),
     new T.MeshBasicMaterial({ color: 0x1a120a, transparent: true, opacity: 0.3, depthWrite: false }),
@@ -433,6 +455,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     camDist = 6;
     input.held.clear();
     input.pressed.clear();
+    cape.reset();
   }
   const isSky = () => heroMover.y > SKY_Y - 6 && hypot(heroMover.x - 31, heroMover.z + 26) < 13.5;
   function spend(n: number) {
@@ -820,6 +843,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     if (boat >= 0 && hy < 3)
       offer(0.5, 1, "Sail this boat", () => {
         ships.board(boat);
+        cape.reset();
         say("Move to sail and steer. Attack fires the cannon, Blast throws the harpoon.", 5);
       });
     for (const c of land.castles) {
@@ -901,6 +925,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   }
   function resetWorld() {
     ships.leave();
+    cape.reset();
     respawnAll(true);
     for (const c of land.castles) {
       for (const d of c.doors) {
@@ -944,6 +969,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     const wreck = boat.sunk > 0;
     if (hit("interact") || wreck || hp <= 0) {
       ships.leave();
+    cape.reset();
       const rx = cos(boat.yaw), rz = -sin(boat.yaw);
       let nx = boat.x + rx * 2.2, nz = boat.z + rz * 2.2;
       // step ashore on whichever side is dry
@@ -981,7 +1007,6 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     flashL = 1;
     fxLightT = 1;
   });
-  const cape = createCape(scene);
   const lampSpots = [...glowAt.values(), ...citadel.lights, ...land.castles.flatMap((c) => c.torches), ...land.spots.filter((s) => s.type === "campfire").map((s) => new T.Vector3(s.x, s.y + 0.8, s.z))];
   const atmos = createAtmosPass(camera, lampSpots);
   composer.insertPass(atmos.pass, 1);
@@ -1627,7 +1652,9 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     renderer.info.reset();
     skyBox.mesh.position.copy(camera.position);
     camera.updateMatrixWorld();
-    renderer.shadowMap.needsUpdate = settings.quality === "high" || (frameNo++ & 1) === 0 || mode !== "play";
+    // the menu's slow drone shots only need the shadow map every fourth frame
+    const nth = frameNo++;
+    renderer.shadowMap.needsUpdate = mode === "menu" ? (nth & 3) === 0 : (settings.quality === "high" && !coarse) || (nth & 1) === 0 || mode !== "play";
     const reach = settings.quality === "low" ? 60 : 110;
     const lakeNear = hypot(camera.position.x - LAKE.x, camera.position.z - LAKE.z) < reach,
       pondNear = hypot(camera.position.x - POND.x, camera.position.z - POND.z) < reach * 0.6;
@@ -1656,7 +1683,21 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       renderReflection(renderer, scene, camera, nearGorge ? SEA : LAKE.level, reflectHide);
       restorePass();
     }
+    const fallsPool = land.falls.pool;
+    const poolSeen = settings.quality === "high" && !under && camera.position.y > fallsPool.y + 0.3 &&
+      camera.position.distanceTo(poolNear) < 24 && frustum.setFromProjectionMatrix(projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)).intersectsSphere(poolView);
+    if (poolSeen) {
+      // only what stands on this isle can show in its pool
+      cullPass(scene, (s, m) => !m.userData.tiny && s.radius < 20 && s.center.distanceTo(fallsPool) < 18);
+      renderReflection(renderer, scene, camera, fallsPool.y, land.falls.poolMeshes, land.falls.reflect);
+      restorePass();
+    }
+    land.falls.setPlanar(poolSeen);
     impostors.update(camera.position.x, camera.position.z);
+    // The passes swap an odd number of times, so without this the scene would land in the
+    // anti-aliased buffer on one frame and the plain one on the next: a visible shimmer.
+    composer.readBuffer = composer.renderTarget2;
+    composer.writeBuffer = composer.renderTarget1;
     composer.render();
   }
   /** Visual positions are interpolated between the last two fixed steps. */
@@ -1672,9 +1713,9 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       camera.position.addScaledVector(camera.getWorldDirection(tmpV), -5);
       camera.position.y += 1.6;
     }
-    cape.update(hero, min(dt, 1 / 30), t);
     const closeUp = camDist < 1.35;
     hero.body.visible = !closeUp && (settings.reduceFlash || hurtT < 0.45 || hp <= 0 || sin(t * 44) > 0);
+    cape.update(hero, dt, capeEnv());
     const low = settings.quality === "low";
     shade.visible = hp > 0 && !swimming && low;
     const far = low ? 40 : settings.quality === "medium" ? 55 : 80;
@@ -1772,6 +1813,10 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     menuT = 0;
   function advance(dt: number) {
     endCinematic();
+    if (fader.width > 1) {
+      fader.getAnimations().forEach((a) => a.cancel());
+      fader.width = 1;
+    }
     applyLook();
     acc += dt;
     while (acc >= STEP - 1e-6) {
@@ -1780,10 +1825,79 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     }
   }
   let scaleT = 0;
-  /* The menu backdrop: drone shots of lit castles, the Storm Dragon and a kraken sinking a ship. */
-  const SHOT = 11;
+  /* The menu backdrop: drone shots on smooth splines of the castles, the lava river,
+     the waterfall isle, a kraken sinking a ship and the Storm Dragon. */
+  const SHOT = 10;
+  const V = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
+  const curve = (...p: T.Vector3[]) => new T.CatmullRomCurve3(p, false, "centripetal");
+  type Drone = {
+    tod: number;
+    path: T.CatmullRomCurve3; // relative to the anchor
+    look: T.CatmullRomCurve3;
+    anchor?: () => T.Vector3Like;
+    lift?: number; // raised once, so no point of the path is inside anything
+    kraken?: boolean;
+  };
+  const fallIsle = islands.find((i) => i.id === "east")!;
+  const lavaAt = (px: number, up: number, side: number) => V(px, riverBed(px) + up, riverZ(px) + side);
+  const castleY = castleBase(0),
+    hc = realms[0];
+  const DRONES: Drone[] = [
+    { tod: 0.8, path: curve(V(hc.x - 34, castleY + 18, hc.z + 38), V(hc.x, castleY + 22, hc.z + 48), V(hc.x + 34, castleY + 20, hc.z + 36)), look: curve(V(hc.x, castleY + 9, hc.z), V(hc.x, castleY + 11, hc.z)) },
+    { tod: 0.76, path: curve(lavaAt(128, 14, 13), lavaAt(106, 11, 9), lavaAt(84, 13, 14)), look: curve(lavaAt(104, 1, 0), lavaAt(82, 2, 0), lavaAt(62, 4, -6)) },
+    { tod: 0.7, path: curve(V(2, 20, 74), V(16, 27, 88), V(42, 40, 90)), look: curve(V(40, 14, 49), V(42, 22, 46), V(fallIsle.x, fallIsle.y, fallIsle.z)) },
+    { tod: 0.72, kraken: true, anchor: () => krakens[0].beast.pos, path: curve(V(0, 0, 0), V(1, 0, 0)), look: curve(V(0, 2.5, 0), V(0, 3, 0)) },
+    { tod: 0.7, anchor: () => drake.pos, path: curve(V(-15, 6, 9), V(-4, 5, 18), V(13, 4, 12)), look: curve(V(0, 1.2, 0), V(0, 1.4, 0)) },
+    { tod: 0.8, path: curve(V(CITADEL.x + 66, CITADEL.y + 34, CITADEL.z + 24), V(CITADEL.x + 40, CITADEL.y + 30, CITADEL.z + 58), V(CITADEL.x - 6, CITADEL.y + 36, CITADEL.z + 68)), look: curve(V(CITADEL.x, CITADEL.y + 14, CITADEL.z), V(CITADEL.x, CITADEL.y + 16, CITADEL.z)) },
+  ];
+  const camAt = V(0, 0, 0),
+    lookAim = V(0, 0, 0),
+    lookNow = V(0, 0, 0);
+  /** Camera and aim of shot `n` at progress `u` (0..1), eased but never quite stopping. */
+  function dronePose(n: number, u: number) {
+    const d = DRONES[n],
+      e = u * 0.45 + u * u * (3 - 2 * u) * 0.55;
+    if (d.kraken) {
+      // the kraken circles the bay, so this arc is built around wherever it is
+      const h = krakens[0].beast.pos,
+        a = Math.atan2(h.x, h.z) + 0.7 - e * 0.55;
+      camAt.set(h.x + sin(a) * 34, 13 - e * 4, h.z + cos(a) * 34);
+      lookAim.set(h.x, 2.5, h.z);
+      return;
+    }
+    d.path.getPoint(e, camAt);
+    d.look.getPoint(e, lookAim);
+    if (d.anchor) {
+      const o = d.anchor();
+      camAt.add(o);
+      lookAim.add(o);
+    }
+    if (d.lift === undefined) {
+      let lift = 0;
+      if (!d.anchor) {
+        const q = V(0, 0, 0);
+        for (let i = 0; i <= 24; i++) {
+          d.path.getPoint(i / 24, q);
+          lift = max(lift, max(height(q.x, q.z), phys.groundAt(q.x, q.z, 200, 1.5)) + 3 - q.y);
+        }
+      }
+      d.lift = lift;
+    }
+    camAt.y += d.lift;
+    if (d.anchor) camAt.y = max(camAt.y, height(camAt.x, camAt.z) + 3);
+  }
+  // soft crossfade: the outgoing frame is copied to a half-size canvas that fades away
+  const fader = document.createElement("canvas");
+  fader.setAttribute("aria-hidden", "true");
+  fader.className = "crossfade";
+  Object.assign(fader.style, { position: "absolute", inset: "0", width: "100%", height: "100%", pointerEvents: "none", opacity: "0" });
+  canvas.after(fader);
+  const fadeCtx = fader.getContext("2d");
+  const warm = new T.WebGLRenderTarget(64, 36, { type: T.HalfFloatType });
   let shot = -1,
-    staged = false;
+    staged = false,
+    warmed = -1,
+    menuSlow = 0;
   function endCinematic() {
     if (!staged) return;
     staged = false;
@@ -1793,45 +1907,36 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   function menuFrame(dt: number) {
     menuT += dt;
     t += dt;
-    const n = Math.floor(menuT / SHOT) % 4,
-      u = (menuT % SHOT) / SHOT;
-    const kr = krakens[0],
+    const n = Math.floor(menuT / SHOT) % DRONES.length,
+      at = menuT % SHOT,
+      u = at / SHOT;
+    const drone = DRONES[n],
+      kr = krakens[0],
       kh = kr.beast.pos;
-    if (n !== shot) {
+    const cut = n !== shot;
+    if (cut) {
       shot = n;
+      frameNo = 0; // fresh shadows on the first frame of the shot
       endCinematic();
-      if (n === 1) {
+      if (drone.kraken) {
         const l = hypot(kh.x, kh.z);
         ships.stage(0, kh.x - (kh.z / l) * 11, kh.z + (kh.x / l) * 11);
         staged = true;
       }
     }
     const c = camera.position;
-    if (n === 0 || n === 3) {
-      const cx = n ? CITADEL.x : realms[0].x,
-        cz = n ? CITADEL.z : realms[0].z,
-        a = (n ? 2.4 : -0.5) + u * 0.7,
-        r = n ? 62 : 46 - u * 8;
-      c.set(cx + sin(a) * r, castleBase(0) + (n ? 26 : 19), cz + cos(a) * r);
-      camera.lookAt(cx, (n ? CITADEL.y : castleBase(0)) + 9, cz);
-    } else if (n === 1) {
-      const out = Math.atan2(kh.x, kh.z),
-        a = out + 0.7 - u * 0.5;
-      c.set(kh.x + sin(a) * 34, 13 - u * 4, kh.z + cos(a) * 34);
-      camera.lookAt(kh.x, 2.5, kh.z);
-    } else {
-      const d = drake.pos,
-        a = menuT * 0.12;
-      c.set(d.x + sin(a) * 17, d.y + 5, d.z + cos(a) * 17);
-      camera.lookAt(d.x, d.y + 1.2, d.z);
-    }
+    dronePose(n, u);
+    c.copy(camAt);
+    if (cut) lookNow.copy(lookAim);
+    else lookNow.lerp(lookAim, 1 - Math.exp(-3.5 * dt));
+    camera.lookAt(lookNow);
     hero.body.visible = false;
     cape.mesh.visible = false;
     heroPrev.set(heroMover.x, heroMover.y, heroMover.z);
     land.update(dt, t, c.x, c.y, c.z);
     biomes.update(dt, t, c.x, c.y, c.z, ENV[1], settings.quality === "low");
     drake.update(dt, t, x, heroMover.y, z, false);
-    if (n === 1) {
+    if (drone.kraken) {
       kr.update(dt, t, kh.x, 100, kh.z, false);
       ships.update(dt, t, kh.x, kh.z, ENV[1], []);
     }
@@ -1839,15 +1944,45 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     for (const e of enemies) e.rig.body.visible = false;
     // dusk and night, so castle windows glow; the saved time of day is untouched
     const keep = tod;
-    tod = n === 1 ? 0.72 : n === 2 ? 0.7 : 0.8;
+    tod = drone.tod;
     atmosphere(dt);
+    // shadows belong around what is filmed, not around the parked hero
+    sun.target.position.copy(lookNow);
+    sun.position.copy(lookNow).addScaledVector(sunDirection.value, 60);
     halos.update(ENV[1], pointScale.value * renderer.getPixelRatio());
     tod = keep;
     draw();
+    if (fadeCtx && at + dt >= SHOT) {
+      // last frame of this shot: keep it on top and let it melt into the next one
+      fader.width = canvas.width >> 1;
+      fader.height = canvas.height >> 1;
+      fadeCtx.drawImage(canvas, 0, 0, fader.width, fader.height);
+      fader.animate([{ opacity: 1 }, { opacity: 1, offset: 0.1 }, { opacity: 0 }], { duration: 1300, easing: "ease-in-out" });
+    } else if (u > 0.8 && warmed !== n) {
+      // preload: draw the next viewpoint into a tiny target so its buffers and shaders are ready
+      warmed = n;
+      const next = (n + 1) % DRONES.length;
+      dronePose(next, 0);
+      c.copy(camAt);
+      camera.lookAt(lookAim);
+      camera.updateMatrixWorld();
+      land.update(0, t, c.x, c.y, c.z);
+      renderer.setRenderTarget(warm);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+    }
   }
   let headless = false; // tests drive the simulation themselves and skip drawing
+  /** 0..1 by distance to the nearer of the waterfall's lip and splash point. */
+  const fallsLoudness = () => {
+    const d = min(camera.position.distanceTo(land.falls.lip), camera.position.distanceTo(land.falls.base));
+    return clamp(1 - d / 48) ** 2;
+  };
   function frame(now: number) {
     raf = requestAnimationFrame(frame);
+    // the music follows the hero; a paused game keeps whatever it was doing
+    if (mode !== "pause") music.setMenu(mode === "menu");
+    music.place(heroMover.x, heroMover.z);
     if (headless) {
       if (mode === "play" && now - hudT > 100) {
         hudT = now;
@@ -1856,7 +1991,8 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       return;
     }
     if (document.hidden) return; // nothing is simulated or drawn while hidden
-    const target = min(settings.fps, fpsCap, settings.saver ? 30 : 240);
+    // the menu aims for 60 and only falls back to 30, never to an uneven rate like 24
+    const target = min(mode === "menu" ? min(60, settings.fps) : settings.fps, mode === "menu" && menuSlow > 3 ? 30 : fpsCap, settings.saver ? 30 : 240);
     const interval = 1000 / target;
     const since = now - lastFrame;
     if (since < interval - 2) return;
@@ -1871,8 +2007,11 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       if (slow >= 2 && target > 30) fpsCap = 30;
     }
     if (dt > 0) fpsAvg += (min(240, 1 / dt) - fpsAvg) * 0.05;
-    if (mode === "menu") menuFrame(dt);
-    else if (mode === "play") {
+    sfx.falls(mode === "play" ? fallsLoudness() : 0);
+    if (mode === "menu") {
+      menuSlow = menuSlow > 3 ? menuSlow : max(0, menuSlow + (fpsAvg < 45 && menuT > 2 ? dt : -dt));
+      menuFrame(dt);
+    } else if (mode === "play") {
       advance(dt);
       render(clamp(acc / STEP), dt);
       if (now - hudT > 50) {
@@ -2053,6 +2192,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       ry = hero.body.rotation.y;
     hero.dispose();
     hero = heroRig(scene, id, detail);
+    cape.reset();
     heroAnim = new Animator(hero);
     rim(hero.mat, heroRim);
     dress(hero.mat, 1);
@@ -2065,6 +2205,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     const qualityChanged = next.quality !== settings.quality || next.saver !== settings.saver || !applied;
     settings = next;
     sfx.setVolume(next.volume, next.mute);
+    music.apply(next);
     gore.enabled = next.blood;
     if (!next.blood) gore.clear();
     setHero(next.hero, next.quality === "low" ? 0.4 : 1);
@@ -2073,7 +2214,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     applied = true;
     const q = next.quality;
     sun.castShadow = q !== "low";
-    const size = q === "high" ? 2048 : 1024;
+    const size = q === "high" ? (coarse ? 1536 : 2048) : 1024;
     if (sun.shadow.mapSize.x !== size) {
       sun.shadow.mapSize.setScalar(size);
       sun.shadow.map?.dispose();
@@ -2081,9 +2222,10 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     }
     bloom.enabled = q !== "low";
     atmos.pass.enabled = grade.enabled = q !== "low";
-    const samples = q === "high" ? 4 : q === "medium" && !matchMedia("(pointer: coarse)").matches ? 2 : 0;
+    const samples = q === "high" ? (coarse ? 2 : 4) : q === "medium" && !coarse ? 2 : 0;
     for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
-      rt.samples = samples;
+      // only the buffer the scene is drawn into needs anti-aliasing (draw() pins it to this one)
+      rt.samples = rt === composer.renderTarget2 ? samples : 0;
       rt.dispose();
     }
     refrScale = q === "low" ? 0.28 : q === "medium" ? 0.42 : 0.55;
@@ -2141,7 +2283,10 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       if (next === "play") emit();
     },
     mode: () => mode,
-    unlockAudio: () => sfx.unlock(),
+    unlockAudio: () => {
+      sfx.unlock();
+      music.unlock();
+    },
     newGame() {
       resetWorld();
       calmState();
@@ -2206,6 +2351,14 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       save();
       emit();
     },
+    /** Compile every shader up front (in parallel where the browser can), so turning round never stalls. */
+    warmup: async () => {
+      renderer.setRenderTarget(composer.renderTarget2); // program variants depend on the target
+      const done = renderer.compileAsync(scene, camera);
+      renderer.setRenderTarget(null);
+      // never hold the loading screen hostage to a slow driver
+      await Promise.race([done, new Promise((r) => setTimeout(r, 6000))]).catch(() => {});
+    },
     prepareMap: () => void worldMap(),
     mapData: () => ({ image: worldMap(), seen, places: [...places], spots: land.spots,
       foes: enemies.filter((e) => e.state !== "dead" && hypot(e.mover.x - heroMover.x, e.mover.z - heroMover.z) < 40).map((e) => [e.mover.x, e.mover.z] as [number, number]),
@@ -2213,7 +2366,8 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       wyrm: wyrm.beast.dead ? null : ([wyrm.beast.pos.x, wyrm.beast.pos.z] as [number, number]),
       face, pads: land.pads, x: heroMover.x, y: heroMover.y, z: heroMover.z, yaw, seals: [...seals] }),
     save,
-    info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, fps: fpsAvg }),
+    info: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, fps: fpsAvg,
+      width: renderer.domElement.width, height: renderer.domElement.height }),
     /** Test hooks: compiled only into `vite build --mode test`, never the release. */
     debug: import.meta.env.MODE !== "test" ? undefined : {
       drake, biomes, LAIR,
@@ -2229,15 +2383,28 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
         last = performance.now();
         dirty = true;
       },
+      /** Smallest height above anything, and largest 1/60 s camera move, along shot `n`. */
+      menuCheck: (n: number) => {
+        let clearance = 1e9,
+          step = 0;
+        const prev = V(0, 0, 0);
+        for (let i = 0; i <= SHOT * 60; i++) {
+          dronePose(n, i / (SHOT * 60));
+          clearance = min(clearance, camAt.y - max(height(camAt.x, camAt.z), phys.groundAt(camAt.x, camAt.z, camAt.y, 0.5)));
+          if (i) step = max(step, camAt.distanceTo(prev));
+          prev.copy(camAt);
+        }
+        return { clearance, step };
+      },
       /** Play the menu cinematic up to `at` seconds and return the frame. */
       menuShot: (at: number) => {
         shot = -1;
         menuT = at - (at % SHOT);
         while (menuT < at - 0.45) {
           menuT += 0.4;
-          const n = Math.floor(menuT / SHOT) % 4;
-          if (n !== 1) continue;
-          if (shot !== 1) menuFrame(0.01);
+          const n = Math.floor(menuT / SHOT) % DRONES.length;
+          if (!DRONES[n].kraken) continue;
+          if (shot !== n) menuFrame(0.01);
           const h = krakens[0].beast.pos;
           t += 0.4;
           krakens[0].update(0.4, t, h.x, 100, h.z, false);
@@ -2250,6 +2417,10 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       sheltered,
       boulders,
       say: () => notify,
+      fallsLoudness,
+      composer,
+      sfx,
+      music,
       /** Free camera for screenshots. */
       shoot: (from: [number, number, number], to: [number, number, number]) => {
         camera.position.set(...from);
@@ -2263,6 +2434,19 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
         for (let i = 0; i < frames; i++) advance(dt);
       },
       STEP, input, enemies, land, phys, camera, renderer, mover: heroMover, scene,
+      /** One rendered frame of `dt` seconds without drawing: simulation, hero placement and cape. */
+      capeFrame: (dt: number) => {
+        advance(dt);
+        const a = clamp(acc / STEP);
+        hero.body.position.set(heroPrev.x + (heroMover.x - heroPrev.x) * a, heroPrev.y + (heroMover.y - heroPrev.y) * a, heroPrev.z + (heroMover.z - heroPrev.z) * a);
+        hero.body.visible = true;
+        cape.update(hero, dt, capeEnv());
+        return cape.stats();
+      },
+      capeProfile: () => cape.profile(),
+      atmos,
+      bolts,
+      capeWind: (v: number | null) => (capeGust = v),
       /** Run fixed steps immediately (no drawing). The same simulation the frame loop runs. */
       step(n: number) {
         for (let i = 0; i < n; i++) {
@@ -2292,6 +2476,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
         hurtPlayer(d, heroMover.x + 1, heroMover.z);
         peaceful = was;
       },
+      drawOnly: () => draw(),
       redraw: () => {
         if (mode !== "menu") render(1, 0.5);
       },
@@ -2301,6 +2486,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       window.removeEventListener("resize", resize);
       window.removeEventListener("orientationchange", resize);
       ro.disconnect();
+      music.dispose();
       sfx.close();
       land.dispose();
       biomes.dispose();
@@ -2318,6 +2504,8 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       hero.dispose();
       composer.dispose();
       refraction.dispose();
+      warm.dispose();
+      fader.remove();
       sun.shadow.dispose();
       renderer.dispose();
     },

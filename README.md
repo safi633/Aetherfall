@@ -5,6 +5,26 @@
     npm run dev          # development
     npm run build        # release build in dist/
     npm run preview      # serve the release build locally
+    node serve.mjs       # same, without installing anything (needs dist/)
+
+## Biome music
+This replaces the earlier "action sounds only, no music" rule. All action sounds are unchanged.
+
+| File | Where it plays |
+|---|---|
+| `public/audio/snow.mp3` ("Sia - Snowman", trimmed from 1.50 s to 159.0 s, not re-encoded) | snow biome |
+| `public/audio/world.mp3` ("Golden Brown x Love Story", unchanged) | all other biomes and the menu |
+
+- Volume = chosen volume (default 80%) x smoothstep(e / (e + c)): `e` = metres to the biome edge (border or
+  coast), `c` = metres to the biome's castle. Full at the castle, silent at the edge and on the open sea.
+- Tracks change 3 m past a border, with a smooth ramp. Each keeps its own position.
+- Music dips to 60% of its level during loud combat. It pauses while the app is hidden.
+- Tuning (hysteresis, ramps, ducking, loop overlap, centres): top of `src/music.ts`.
+- **Music needs a web server.** Opened as a file (double-clicked `index.html`), the game runs without music.
+- The game redirects plain `http` to `https` except on `localhost`, so host it over HTTPS for other devices.
+- Tests: `npx vite build --mode test --outDir dist-test`, then `node tests/music-walk.mjs`,
+  `node tests/music-ui.mjs pc`, `node tests/music-ui.mjs phone`, `node tests/music-perf.mjs`.
+- The two songs are commercial music or built from it. Publishing the game needs a licence for them.
 
 ## Round 4
 New: Cloudfall Keep on the waterfall isle; lava river to the sea; skinned characters; "Reduce flashes".

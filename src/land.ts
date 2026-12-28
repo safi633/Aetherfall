@@ -1,7 +1,6 @@
 import * as T from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { batch, part } from "./models";
-import { buildCastle, castleMaterials, type CastleResult } from "./castle";
+import { buildCastle, castleMaterials, paneMaterial, type CastleResult } from "./castle";
 import {
   Scatter, makeBushVariants, makeFlowerGeo, makeGrassGeo, makeLogGeo, makeRockVariants,
   makeTreeVariants, natureMaterials, windTime,
@@ -13,6 +12,7 @@ import { createShores } from "./shores";
 import { SEA } from "./isle";
 import { LAIR } from "./drake";
 import { createWaterfall } from "./waterfall";
+import { createIslands } from "./islands";
 import {
   abs, FALL_KEEP, lavaK, riverDist, POND, SKY_Y, COAST, biome, castleBase, clamp, cos, ground, height, hypot, islands, PI, realms, road, sin, smooth, FLAT_R, LAKE,
 } from "./world";
@@ -30,7 +30,6 @@ export type Breakable = {
 };
 export type Shard = { x: number; y: number; z: number; mesh: T.Mesh; taken: number };
 
-export const SKY_ARRIVE = new T.Vector3(31, SKY_Y, -15.4);
 export const GUARD_HOME: [number, number][] = [
   ...realms.slice(0, 4).map((r) => [r.x, r.z + 9] as [number, number]),
   [31, -18.6],
@@ -59,6 +58,8 @@ export type Spot = { type: "campfire" | "sign"; id: string; x: number; y: number
 
 export type Land = {
   water: ReturnType<typeof createWater>;
+  isles: ReturnType<typeof createIslands>;
+  falls: ReturnType<typeof createWaterfall>;
   dock: { x: number; z: number; y: number };
   spots: Spot[];
   setDetail: (density: number, distance: number) => void;
@@ -138,7 +139,7 @@ export function landscape(scene: T.Scene, light: boolean): Land {
       const far = farKeep[i] ? d > 62 : d > 74;
       if (far === farKeep[i]) return;
       farKeep[i] = far;
-      c.group.traverse((o) => ((o as T.Mesh).castShadow = !far && (o as T.Mesh).material !== castleMaterials().glow));
+      c.group.traverse((o) => ((o as T.Mesh).castShadow = !far && (o as T.Mesh).material !== castleMaterials().glow && (o as T.Mesh).material !== paneMaterial));
       for (const ch of c.chests) ch.lid.visible = !far;
     });
   // block scenery near island castles' footprints is unnecessary (islands are in the air)
@@ -494,62 +495,9 @@ export function landscape(scene: T.Scene, light: boolean): Land {
   // the sea itself is in ocean.ts
 
   /* ---------------- floating islands ---------------- */
-  function islandMesh(w: number, seed: number) {
-    const r = rng(seed);
-    const parts: T.BufferGeometry[] = [];
-    const paint = (g: T.BufferGeometry, fn: (x: number, y: number, z: number) => T.Color) => {
-      const p = g.attributes.position,
-        c = new Float32Array(p.count * 3);
-      for (let i = 0; i < p.count; i++) {
-        const k = fn(p.getX(i), p.getY(i), p.getZ(i));
-        c[i * 3] = k.r;
-        c[i * 3 + 1] = k.g;
-        c[i * 3 + 2] = k.b;
-      }
-      g.setAttribute("color", new T.BufferAttribute(c, 3));
-      g.deleteAttribute("uv");
-      return g;
-    };
-    const top = new T.CylinderGeometry(w, w * 0.93, 1.1, 28, 1).translate(0, -0.55, 0).toNonIndexed();
-    const pt = top.attributes.position;
-    for (let i = 0; i < pt.count; i++) {
-      const a = Math.atan2(pt.getZ(i), pt.getX(i));
-      const k = 1 + 0.05 * sin(a * 5 + seed) + 0.03 * sin(a * 11);
-      pt.setX(i, pt.getX(i) * k);
-      pt.setZ(i, pt.getZ(i) * k);
-    }
-    top.computeVertexNormals();
-    parts.push(paint(top, (_x, y) => (y > -0.05 ? new T.Color(0x6fae3c).multiplyScalar(0.95 + r() * 0.1) : new T.Color(0x5e432e))));
-    const cone = new T.ConeGeometry(w * 0.94, w * 1.5, 16, 4, true).rotateX(PI).translate(0, -1.1 - w * 0.75, 0).toNonIndexed();
-    const pc = cone.attributes.position;
-    for (let i = 0; i < pc.count; i++) {
-      const x = pc.getX(i),
-        y = pc.getY(i),
-        z = pc.getZ(i);
-      const k = 1 + 0.22 * sin(x * 1.7 + y * 2.1 + seed) * cos(z * 1.3 - y * 1.4);
-      pc.setXYZ(i, x * k, y + 0.25 * sin(x * 2.3 + z * 1.9), z * k);
-    }
-    cone.computeVertexNormals();
-    parts.push(paint(cone, (_x, y) => new T.Color(0x7d6a78).lerp(new T.Color(0x4d3f58), clamp((-y - 1) / (w * 1.4)))));
-    for (let i = 0; i < 6; i++) {
-      const a = r() * 6.28,
-        d = w * (0.5 + r() * 0.5);
-      const s = w * (0.07 + r() * 0.07);
-      const rk = new T.IcosahedronGeometry(s, 0).translate(cos(a) * d, -w * (0.5 + r() * 0.9), sin(a) * d).toNonIndexed();
-      rk.computeVertexNormals();
-      parts.push(paint(rk, () => new T.Color(0x8c7d88)));
-    }
-    return mergeGeometries(parts)!;
-  }
-  const islandMat = new T.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-  disposables.push(islandMat);
-  islands.forEach((n, i) => {
-    const g = islandMesh(n.w, 5 + i * 13);
-    const m = new T.Mesh(g, islandMat);
-    m.position.set(n.x, n.y, n.z);
-    m.castShadow = m.receiveShadow = true;
-    scene.add(m);
-    disposables.push(g);
+  const isles = createIslands(scene, islands, detail, materials.rock.normalMap!);
+  disposables.push(isles);
+  islands.forEach((n) => {
     // collision: walkable top + tapered underside
     phys.cyl(n.x, n.z, n.w * 0.985, n.y - 1.1, n.y, "island");
     phys.cyl(n.x, n.z, n.w * 0.7, n.y - 1.1 - n.w * 0.5, n.y - 1.1);
@@ -559,18 +507,36 @@ export function landscape(scene: T.Scene, light: boolean): Land {
   const falls = createWaterfall(scene, islands.find((n) => n.id === "east")!, LAKE.level);
   disposables.push(falls);
   // vegetation on the islands
+  const spare = rng(977);
   islands.forEach((n) => {
     const cnt = Math.floor(n.w * n.w * 1.6);
+    const tufts: [number, number][] = [];
+    const taken = (x: number, z: number) =>
+      castles.slice(4).some((c) => hypot(x - c.bounds.x, z - c.bounds.z) < c.bounds.r) ||
+      (n.id === "east" && ((abs(x - FALL_KEEP.x) < 7.5 && abs(z - FALL_KEEP.z) < 7) || hypot(x - 41.6, z - 45.7) < 2.8));
     for (let i = 0; i < cnt; i++) {
       const a = R() * 6.28,
         d = Math.sqrt(R()) * (n.w - 0.5);
-      const x = n.x + cos(a) * d,
+      let x = n.x + cos(a) * d,
         z = n.z + sin(a) * d;
-      if (castles.slice(4).some((c) => hypot(x - c.bounds.x, z - c.bounds.z) < c.bounds.r)) continue;
-      if (n.id === "east" && ((abs(x - FALL_KEEP.x) < 7.5 && abs(z - FALL_KEEP.z) < 7) || hypot(x - 41.6, z - 45.7) < 2.8)) continue;
+      if (taken(x, z)) continue;
       const s = 0.8 + R() * 0.7;
-      scGrass.add(0, x, n.y - 0.03, z, R() * 6.28, s, s, s, [0xffffff, 0xe8ffb0, 0xb8f0a0][i % 3]);
-      if (R() < 0.08) scFlower.add(0, x, n.y - 0.03, z, R() * 6.28, 1, 1, 1, [0xfff5d3, 0xffcd27, 0xc99bff][i % 3]);
+      // Poisson-disk spacing: a tuft that lands on another is thrown again
+      const crowded = () => taken(x, z) || tufts.some(([tx, tz]) => hypot(x - tx, z - tz) < 0.75);
+      for (let k = 0; k < 30 && crowded(); k++) {
+        const a2 = spare() * 6.28,
+          d2 = Math.sqrt(spare()) * (n.w - 0.5);
+        x = n.x + cos(a2) * d2;
+        z = n.z + sin(a2) * d2;
+      }
+      const room = !crowded();
+      if (room) tufts.push([x, z]);
+      const yaw = R() * 6.28;
+      if (room) scGrass.add(0, x, n.y - 0.03, z, yaw, s, s, s, [0xffffff, 0xe8ffb0, 0xb8f0a0][i % 3]);
+      if (R() < 0.08) {
+        const fy = R() * 6.28;
+        if (room) scFlower.add(0, x, n.y - 0.03, z, fy, 1, 1, 1, [0xfff5d3, 0xffcd27, 0xc99bff][i % 3]);
+      }
     }
   });
   addTree(east.x - 9, east.z - 5, east.y, 0.9, 0, "blossom");
@@ -757,6 +723,8 @@ export function landscape(scene: T.Scene, light: boolean): Land {
   const baseDist = scatters.map((s) => ({ hi: s.o.hiDist, far: s.o.farDist }));
   return {
     water,
+    isles,
+    falls,
     dock,
     spots,
     setDetail(density: number, distance: number) {

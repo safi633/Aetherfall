@@ -2,9 +2,9 @@
 import { chromium, devices } from "playwright";
 import { fileURLToPath } from "url";
 export const URL_ = "file://" + fileURLToPath(new URL("../dist-test/index.html", import.meta.url)) + "";
-export async function open({ phone = false, width = 1280, height = 720, quality, init } = {}) {
+export async function open({ phone = false, width = 1280, height = 720, quality, init, bypassCSP = false } = {}) {
   const browser = await chromium.launch({ args: ["--disable-dev-shm-usage", "--no-zygote", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
-  const ctx = await browser.newContext(phone ? { viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, userAgent: devices["Pixel 7"].userAgent } : { viewport: { width, height } });
+  const ctx = await browser.newContext({ bypassCSP, ...(phone ? { viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, userAgent: devices["Pixel 7"].userAgent } : { viewport: { width, height } }) });
   const page = await ctx.newPage();
   page.setDefaultTimeout(150000);
   const errors = [];

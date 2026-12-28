@@ -1,0 +1,6 @@
+PASS old build wrote a save and settings without music keys save 2351 chars
+PASS old save continues at the saved place saved (-50.0,-45.0) loaded (-50.0,-45.0)
+PASS loading a save in the snow plays snow.mp3 snow gain=0.61
+PASS old settings keep their values; music defaults to 80% 80% / 40%
+PASS and they are all saved together sens=1.7 invertY=true volume=0.4 music=true musicVolume=0.7
+ALL PASSED

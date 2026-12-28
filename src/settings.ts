@@ -21,8 +21,12 @@ export type Settings = {
   hero: HeroId;
   mapRotate: boolean;
   volume: number;
-  mute: boolean;
+  mute: boolean; // everything: music and action sounds
+  music: boolean;
+  musicVolume: number;
   saver: boolean;
+  stats: boolean; // on-screen performance display
+  letterbox: boolean; // cinematic bars over the menu drone shots
   hud: { phone: HudLayout; pc: HudLayout };
 };
 
@@ -41,7 +45,7 @@ export const isPhone = () => matchMedia("(pointer: coarse)").matches;
 
 export const defaultSettings = (): Settings => ({
   sens: 1, invertY: false, sprintToggle: false, bindings: { ...DEFAULT_BINDINGS },
-  quality: "high", fps: 60, shake: true, reduceFlash: false, blood: true, hero: "knight", mapRotate: false, volume: 0.8, mute: false, saver: false,
+  quality: "high", fps: 60, shake: true, reduceFlash: false, blood: true, hero: "knight", mapRotate: false, volume: 0.8, mute: false, music: true, musicVolume: 0.8, saver: false, stats: false, letterbox: false,
   hud: { phone: {}, pc: {} },
 });
 
@@ -75,7 +79,7 @@ export function loadSettings(): Settings {
       sens: num(s.sens, 0.2, 3, d.sens), invertY: bool(s.invertY, d.invertY), sprintToggle: bool(s.sprintToggle, d.sprintToggle), bindings,
       quality: oneOf(s.quality, ["low", "medium", "high"] as const, d.quality), fps: oneOf(s.fps, [30, 60, 90, 120], d.fps),
       shake: bool(s.shake, d.shake), reduceFlash: bool(s.reduceFlash, d.reduceFlash), blood: bool(s.blood, d.blood), hero: oneOf(s.hero, ["valkyrie", "legion", "knight"] as const, d.hero),
-      mapRotate: bool(s.mapRotate, d.mapRotate), volume: num(s.volume, 0, 1, d.volume), mute: bool(s.mute, d.mute), saver: bool(s.saver, d.saver),
+      mapRotate: bool(s.mapRotate, d.mapRotate), volume: num(s.volume, 0, 1, d.volume), mute: bool(s.mute, d.mute), music: bool(s.music, d.music), musicVolume: num(s.musicVolume, 0, 1, d.musicVolume), saver: bool(s.saver, d.saver), stats: bool(s.stats, d.stats), letterbox: bool(s.letterbox, d.letterbox),
       hud: { phone: cleanLayout(hud.phone), pc: cleanLayout(hud.pc) },
     };
   } catch {
@@ -143,13 +147,6 @@ export function loadSave(): SaveData | null {
 export function storeSave(s: SaveData) {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(s));
-  } catch {
-    /* private mode */
-  }
-}
-export function clearSave() {
-  try {
-    localStorage.removeItem(SAVE_KEY);
   } catch {
     /* private mode */
   }

@@ -13,7 +13,7 @@ await wait(900);
 ok("goes fullscreen", await page.evaluate(() => !!document.fullscreenElement));
 const items = await page.evaluate(() => [...document.querySelectorAll(".menu .item")].map((e) => e.textContent.trim()));
 ok("menu entries", ["New Game", "Character", "Settings", "Controls"].every((t) => items.includes(t)), items.join(" | "));
-await page.evaluate(() => document.exitFullscreen()); await wait(700);
+await page.evaluate(() => document.exitFullscreen()); await page.waitForSelector(".cover", { timeout: 10000 }).catch(() => {});
 ok("Return to fullscreen cover", /return to fullscreen/i.test(await page.evaluate(() => document.body.innerText)));
 await tap("Return to Fullscreen").catch(async () => { await page.locator("button", { hasText: /fullscreen/i }).first().click(); await wait(500); });
 await tap("New Game"); await wait(1500); await tap("Select");

@@ -202,7 +202,7 @@ export function createAtmosPass(camera: T.PerspectiveCamera, lampSpots: T.Vector
       quad.dispose();
     }
   }
-  return { pass: new Atmos(), uniforms, lampCount: lampSpots.length };
+  return { pass: new Atmos(), uniforms, material, lampCount: lampSpots.length };
 }
 
 export const GradeShader = {

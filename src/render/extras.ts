@@ -1,4 +1,4 @@
-/** Fracturing boulders, frost crystals, sky lightning, cloth cape, foot IK, tree impostors. */
+/** Fracturing boulders, frost crystals, sky lightning, foot IK, tree impostors. */
 import * as T from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Physics } from "../physics";
@@ -207,96 +207,6 @@ export function createSkyBolts(scene: T.Scene, thunder: () => void, flash: (x: n
         next = 18 + R() * 25;
         strike(cx, cz);
       }
-    },
-  };
-}
-
-/* ---------------- verlet cloth cape, kept behind the body ---------------- */
-export function createCape(scene: T.Scene) {
-  const W = 6, H = 9, rest = 0.108;
-  const c = document.createElement("canvas");
-  c.width = 128;
-  c.height = 192;
-  const d = c.getContext("2d")!;
-  d.fillStyle = "#7d1420";
-  d.fillRect(0, 0, 128, 192);
-  for (let i = 0; i < 2500; i++) {
-    d.fillStyle = R() > 0.5 ? "rgba(255,120,110,0.07)" : "rgba(30,0,0,0.12)";
-    d.fillRect(R() * 128, R() * 192, 2, 5);
-  }
-  d.strokeStyle = "#d9a93c";
-  d.lineWidth = 6;
-  d.strokeRect(5, -8, 118, 195);
-  d.translate(64, 80);
-  d.rotate(Math.PI / 4);
-  d.strokeRect(-19, -19, 38, 38);
-  const map = new T.CanvasTexture(c);
-  map.colorSpace = T.SRGBColorSpace;
-  const geo = new T.PlaneGeometry(1, 1, W, H);
-  const mesh = new T.Mesh(geo, new T.MeshStandardMaterial({ map, roughness: 0.9, side: T.DoubleSide, emissive: 0x1a0204 }));
-  mesh.castShadow = true;
-  mesh.frustumCulled = false;
-  scene.add(mesh);
-  const P = Array.from({ length: (W + 1) * (H + 1) }, () => new T.Vector3());
-  const prev = P.map(() => new T.Vector3());
-  const top = new T.Vector3(), right = new T.Vector3(), back = new T.Vector3(), body = new T.Vector3(), tmp = new T.Vector3(), v = new T.Vector3();
-  const q = new T.Quaternion();
-  let ready = false;
-  return {
-    mesh,
-    update(rig: Rig, dt: number, t: number) {
-      mesh.visible = rig.body.visible && rig.cape.children.length > 0;
-      rig.cape.visible = false;
-      if (!mesh.visible) return (ready = false);
-      rig.cape.updateWorldMatrix(true, false);
-      rig.cape.getWorldPosition(top);
-      rig.torso.getWorldQuaternion(q);
-      right.set(1, 0, 0).applyQuaternion(q).setY(0).normalize();
-      back.set(0, 0, 1).applyQuaternion(q).setY(0).normalize();
-      rig.body.getWorldPosition(body);
-      const jumped = ready && P[W >> 1].distanceTo(top) > 1.2;
-      for (let j = 0; j <= H; j++)
-        for (let i = 0; i <= W; i++) {
-          const k = j * (W + 1) + i, p = P[k];
-          const across = (i / W - 0.5) * (0.5 + 0.22 * (j / H));
-          if (j === 0 || !ready || jumped) {
-            p.copy(top).addScaledVector(right, across).addScaledVector(back, 0.05 + j * 0.012);
-            p.y -= j * rest;
-            prev[k].copy(p);
-            continue;
-          }
-          v.subVectors(p, prev[k]).multiplyScalar(0.94);
-          prev[k].copy(p);
-          p.add(v);
-          p.y -= 9 * dt * dt;
-          p.addScaledVector(back, (1.2 + sin(t * 3 + i + j * 0.6)) * 1.1 * dt * dt);
-        }
-      for (let it = 0; it < 4; it++)
-        for (let j = 0; j <= H; j++)
-          for (let i = 0; i <= W; i++) {
-            const k = j * (W + 1) + i;
-            for (const [o, len, ok] of [[1, (0.5 + 0.22 * (j / H)) / W, i < W], [W + 1, rest, j < H]] as [number, number, boolean][]) {
-              if (!ok) continue;
-              tmp.subVectors(P[k + o], P[k]);
-              const l = tmp.length() || 1;
-              tmp.multiplyScalar((l - len) / l);
-              if (j === 0) P[k + o].sub(tmp);
-              else P[k].addScaledVector(tmp, 0.5), P[k + o].addScaledVector(tmp, -0.5);
-            }
-          }
-      // no clipping: every free point stays behind the back plane and above the ground
-      for (let k = W + 1; k < P.length; k++) {
-        const behind = (P[k].x - top.x) * back.x + (P[k].z - top.z) * back.z;
-        const need = 0.04 + 0.1 * min(1, k / P.length);
-        if (behind < need) P[k].addScaledVector(back, need - behind);
-        P[k].y = max(P[k].y, body.y + 0.05);
-      }
-      ready = true;
-      const a = geo.attributes.position;
-      P.forEach((p, k) => a.setXYZ(k, p.x, p.y, p.z));
-      a.needsUpdate = true;
-      geo.computeVertexNormals();
-      return true;
     },
   };
 }

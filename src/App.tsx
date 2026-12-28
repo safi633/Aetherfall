@@ -2,6 +2,7 @@
  * Screen flow: loading → title → main menu → playing ⇄ pause / map / settings / HUD editor / game over.
  * Gameplay only ever runs in fullscreen (or an installed fullscreen app).
  */
+import { Stats } from "./ui/Stats";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Maximize, Share, Smartphone, SquarePlus, Swords } from "lucide-react";
 import { createGame, type Game } from "./game";
@@ -53,7 +54,19 @@ export default function App() {
   const input = useRef(makeInput()).current;
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [status, setStatus] = useState<Status>(initial);
+  const perfInfo = useRef(() => game.current?.info()).current;
   const [phase, setPhase] = useState<Phase>("loading");
+  // Android's back gesture: stay in the game and open the pause menu instead of leaving the page
+  useEffect(() => {
+    if (phase !== "play" || !isPhone()) return;
+    history.pushState({ aetherfall: 1 }, "");
+    const back = () => {
+      history.pushState({ aetherfall: 1 }, "");
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true }));
+    };
+    addEventListener("popstate", back);
+    return () => removeEventListener("popstate", back);
+  }, [phase]);
   const [panel, setPanel] = useState<View>("");
   const [from, setFrom] = useState<View>(""); // where settings/controls return to
   const [progress, setProgress] = useState(0);
@@ -117,6 +130,9 @@ export default function App() {
         return;
       }
       if (import.meta.env.MODE === "test") (window as unknown as { __game: Game }).__game = game.current;
+      await step(70);
+      await game.current.warmup();
+      if (dead) return;
       await step(85);
       game.current.prepareMap(); // the map image is made once, here, and reused
       await frame();
@@ -225,8 +241,8 @@ export default function App() {
 
   /* ---- title: any key / tap ---- */
   const enter = useCallback(() => {
+    game.current?.unlockAudio(); // first: going fullscreen uses up the tap, and play() needs it
     void goFullscreen();
-    game.current?.unlockAudio();
     setPhase("menu");
   }, []);
   useEffect(() => {
@@ -312,6 +328,7 @@ export default function App() {
       {inGame && status.freezing && <div className="hurtfx freeze" />}
       {inGame && !panel && !status.dead && (status.burning || status.freezing) && <div className="warnline glass" role="alert">{status.burning ? "Burning! Get out of the lava" : "Freezing! Get out of the water"}</div>}
       {inGame && !status.dead && !panel && <Hud {...hud} layout={layout} />}
+      {inGame && settings.stats && <Stats info={perfInfo} />}
       {inGame && !phone && free && <div className="notice glass low">Cursor free. Release Alt to return to looking.</div>}
 
       {phase === "loading" && !needInstall && (
@@ -337,6 +354,7 @@ export default function App() {
         </button>
       )}
 
+      {phase === "menu" && settings.letterbox && <div className="letterbox" aria-hidden="true" />}
       {phase === "menu" && !panel && (
         <div className="screen mainmenu">
           <nav className="menu floating">

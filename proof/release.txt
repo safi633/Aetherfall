@@ -1,0 +1,6 @@
+PASS release build has no test hooks 
+PASS release build plays audio/world.mp3 through serve.mjs [{"src":"world.mp3","t":7.128526,"paused":false}]
+PASS server answers byte ranges 
+PASS server does not leave dist/ 
+PASS no CSP or page errors 
+ALL PASSED

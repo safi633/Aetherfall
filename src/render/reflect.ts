@@ -18,7 +18,7 @@ const cam = new T.PerspectiveCamera();
 const plane = new T.Plane(), clip = new T.Vector4(), q = new T.Vector4(), target = new T.Vector3(), up = new T.Vector3(0, 1, 0);
 
 /** Render the scene mirrored about y = level, clipping away everything under the water. */
-export function renderReflection(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera, level: number, hide: T.Object3D[]) {
+export function renderReflection(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera, level: number, hide: T.Object3D[], out = { target: rt, matrix: reflection.uniforms.uReflMat.value }) {
   if (camera.position.y < level + 0.2) return;
   camera.getWorldDirection(target).add(camera.position);
   cam.position.set(camera.position.x, 2 * level - camera.position.y, camera.position.z);
@@ -30,7 +30,7 @@ export function renderReflection(renderer: T.WebGLRenderer, scene: T.Scene, came
   cam.far = camera.far;
   cam.updateMatrixWorld();
   cam.projectionMatrix.copy(camera.projectionMatrix);
-  reflection.uniforms.uReflMat.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
+  out.matrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
   // oblique near plane
   plane.setFromNormalAndCoplanarPoint(up, target.set(0, level, 0)).applyMatrix4(cam.matrixWorldInverse);
   clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
@@ -45,7 +45,7 @@ export function renderReflection(renderer: T.WebGLRenderer, scene: T.Scene, came
   shown.forEach((o) => (o.visible = false));
   const shadows = renderer.shadowMap.needsUpdate;
   renderer.shadowMap.needsUpdate = false;
-  renderer.setRenderTarget(rt);
+  renderer.setRenderTarget(out.target);
   renderer.clear();
   renderer.render(scene, cam);
   renderer.setRenderTarget(null);

@@ -1,0 +1,35 @@
+PASS [pc 1280x720] before Tap to start: locked, no music downloaded locked requests=
+PASS [pc 1280x720] music starts from the title tap itself running paused=false pos=1.9
+PASS [pc 1280x720] snow.mp3 is not downloaded until the snow is reached requested: world.mp3
+PASS [pc 1280x720] snow.mp3 starts later without another tap snow paused=false pos=3.9
+PASS [pc 1280x720] tap unlocks audio and world.mp3 plays running pos=43.2
+PASS [pc 1280x720] sound really comes out of the Web Audio graph -16.6 dBFS
+PASS [pc 1280x720] pause: game frozen, music keeps playing so volume can be heard game t 1.5->1.5, music 44.8->47.3
+PASS [pc 1280x720] Audio tab has the four controls Music, Music volume, Action sound volume, Mute all
+PASS [pc 1280x720] defaults: music 80% 80% / 80%
+PASS [pc 1280x720] all audio buttons reachable on screen 
+PASS [pc 1280x720] volume down applies instantly and is saved bus=0.70
+PASS [pc 1280x720] 0% is silent bus=0.000
+PASS [pc 1280x720] 100% is full bus=1.00
+PASS [pc 1280x720] Music Off: silent and paused at its position pos=50.93
+PASS [pc 1280x720] Music Off leaves action sounds alone sfx=0.800000011920929
+PASS [pc 1280x720] Music On resumes from the same position 50.93 -> 51.54
+PASS [pc 1280x720] action sound volume changes effects only {"bus":1,"sfx":0.699999988079071}
+PASS [pc 1280x720] Mute all silences music and effects {"bus":0,"sfx":0}
+PASS [pc 1280x720] unmute restores both 
+PASS [pc 1280x720] loud combat ducks the music, then it recovers during=0.60 after=1.00
+PASS [pc 1280x720] footsteps and pickups do not duck 
+PASS [pc 1280x720] world.mp3 loops: new pass starts, old deck stops and rewinds loops=1 pos=5.1 length=151.3
+PASS [pc 1280x720] world.mp3 join has no silent gap recorded 9.0s, longest silence 0.0ms, quietest 50ms -20.5 dBFS, max sample step 0.43, peak 0.99
+PASS [pc 1280x720] snow.mp3 loops: new pass starts, old deck stops and rewinds loops=1 pos=5.1 length=157.5
+PASS [pc 1280x720] snow.mp3 join has no silent gap recorded 9.0s, longest silence 0.1ms, quietest 50ms -33.0 dBFS, max sample step 0.26, peak 0.85
+PASS [pc 1280x720] snow.mp3 downloaded once the snow was reached 
+PASS [pc 1280x720] app hidden: audio suspended and music paused suspended pos=5.07
+PASS [pc 1280x720] return: resumes from the same position 5.07 -> 6.59
+PASS [pc 1280x720] app switch during a loop join recovers cleanly pos=3.6
+PASS [pc 1280x720] fullscreen exit: cover shown, music keeps playing cover=1 5.1->7.1
+PASS [pc 1280x720] back to fullscreen: still one track, still playing 
+PASS [pc 1280x720] settings survive a reload (UI and sound) 100% / 70% bus=1.00
+PASS [pc 1280x720] reset to default returns music to on, 80% 
+PASS [pc 1280x720] no page errors 
+ALL PASSED

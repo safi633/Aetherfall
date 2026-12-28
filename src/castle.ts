@@ -366,8 +366,9 @@ export function buildCastle(phys: Physics, o: CastleOpts): CastleResult {
   B(-7.9, 7.9, 0, 0.03, -7.9, 1.9, 0x8b6a4a, "wood", false);
 
   // pillars in the great hall
+  // small keeps (Cloudfall) set the front pillars back, or the gap to the front wall is too tight to walk
   for (const px of [-3.6, 3.6])
-    for (const pz of [-2.4, 0.6]) {
+    for (const pz of s < 1 ? [-2.8, -0.2] : [-2.4, 0.6]) {
       C(px, pz, 0.45, 0, LH - SL, shade, 12);
       B(px - 0.65, px + 0.65, LH - SL - 0.3, LH - SL, pz - 0.65, pz + 0.65, shade, "stone", false);
       B(px - 0.65, px + 0.65, 0, 0.3, pz - 0.65, pz + 0.65, shade, "stone", false);
@@ -615,4 +616,3 @@ export function buildCastle(phys: Physics, o: CastleOpts): CastleResult {
   };
 }
 
-export const flickerSeed = (t: number) => 0.8 + 0.2 * sin(t * 13) * cos(t * 7.3);

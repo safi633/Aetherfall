@@ -1,0 +1,35 @@
+PASS [phone 844x390] before Tap to start: locked, no music downloaded locked requests=
+PASS [phone 844x390] music starts from the title tap itself running paused=false pos=2.3
+PASS [phone 844x390] snow.mp3 is not downloaded until the snow is reached requested: world.mp3
+PASS [phone 844x390] snow.mp3 starts later without another tap snow paused=false pos=3.9
+PASS [phone 844x390] tap unlocks audio and world.mp3 plays running pos=37.4
+PASS [phone 844x390] sound really comes out of the Web Audio graph -13.4 dBFS
+PASS [phone 844x390] pause: game frozen, music keeps playing so volume can be heard game t 2.4->2.4, music 39.1->41.6
+PASS [phone 844x390] Audio tab has the four controls Music, Music volume, Action sound volume, Mute all
+PASS [phone 844x390] defaults: music 80% 80% / 80%
+PASS [phone 844x390] all audio buttons reachable on screen 
+PASS [phone 844x390] volume down applies instantly and is saved bus=0.70
+PASS [phone 844x390] 0% is silent bus=0.000
+PASS [phone 844x390] 100% is full bus=1.00
+PASS [phone 844x390] Music Off: silent and paused at its position pos=50.34
+PASS [phone 844x390] Music Off leaves action sounds alone sfx=0.800000011920929
+PASS [phone 844x390] Music On resumes from the same position 50.34 -> 50.95
+PASS [phone 844x390] action sound volume changes effects only {"bus":1,"sfx":0.699999988079071}
+PASS [phone 844x390] Mute all silences music and effects {"bus":0,"sfx":0}
+PASS [phone 844x390] unmute restores both 
+PASS [phone 844x390] loud combat ducks the music, then it recovers during=0.60 after=1.00
+PASS [phone 844x390] footsteps and pickups do not duck 
+PASS [phone 844x390] world.mp3 loops: new pass starts, old deck stops and rewinds loops=1 pos=5.0 length=151.3
+PASS [phone 844x390] world.mp3 join has no silent gap recorded 9.0s, longest silence 0.0ms, quietest 50ms -20.2 dBFS, max sample step 0.66, peak 0.99
+PASS [phone 844x390] snow.mp3 loops: new pass starts, old deck stops and rewinds loops=1 pos=5.1 length=157.5
+PASS [phone 844x390] snow.mp3 join has no silent gap recorded 9.0s, longest silence 0.1ms, quietest 50ms -32.8 dBFS, max sample step 0.26, peak 0.85
+PASS [phone 844x390] snow.mp3 downloaded once the snow was reached 
+PASS [phone 844x390] app hidden: audio suspended and music paused suspended pos=5.06
+PASS [phone 844x390] return: resumes from the same position 5.06 -> 6.58
+PASS [phone 844x390] app switch during a loop join recovers cleanly pos=3.6
+PASS [phone 844x390] fullscreen exit: cover shown, music keeps playing cover=1 5.2->7.2
+PASS [phone 844x390] back to fullscreen: still one track, still playing 
+PASS [phone 844x390] settings survive a reload (UI and sound) 100% / 70% bus=1.00
+PASS [phone 844x390] reset to default returns music to on, 80% 
+PASS [phone 844x390] no page errors 
+ALL PASSED

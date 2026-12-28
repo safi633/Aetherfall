@@ -1,0 +1,2 @@
+per frame: place() 3.3 ns (stores two numbers)
+every 100 ms: tick 1.80 us standing, 4.82 us moving

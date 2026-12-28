@@ -7,6 +7,23 @@ import { CITADEL, MAP_HALF, SEEN_CELL, SEEN_N } from "../isle";
 export type MapData = ReturnType<Game["mapData"]>;
 const LANDMARKS: [number, number, string][] = [[-30, 16, "Broken Amphitheatre"], [-72, -4, "Frozen Pond"], [64, 2, "Dark Gate"], [-38, 34, "Moon Fountain"], [24, 80, "Storm Lair"]];
 
+let fog: HTMLCanvasElement | null = null,
+  fogCount = -1;
+function fogLayer(seen: Uint8Array) {
+  let count = 0,
+    sum = 0;
+  for (let i = 0; i < seen.length; i++) if (seen[i]) count++, (sum = (sum + i) % 100003);
+  const key = count * 100003 + sum;
+  if (fog && key === fogCount) return fog;
+  fogCount = key;
+  fog ??= Object.assign(document.createElement("canvas"), { width: SEEN_N, height: SEEN_N });
+  const c = fog.getContext("2d")!;
+  c.clearRect(0, 0, SEEN_N, SEEN_N);
+  c.fillStyle = "rgba(18,20,31,0.62)";
+  for (let j = 0; j < SEEN_N; j++) for (let i = 0; i < SEEN_N; i++) if (!seen[j * SEEN_N + i]) c.fillRect(i, j, 1, 1);
+  return fog;
+}
+
 /** Draws the world into ctx; `k` is screen pixels per world unit, centred on (cx,cz). */
 function drawMap(ctx: CanvasRenderingContext2D, data: MapData, w: number, h: number, cx: number, cz: number, k: number, full: boolean, turn = 0) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -14,12 +31,21 @@ function drawMap(ctx: CanvasRenderingContext2D, data: MapData, w: number, h: num
   ctx.translate(w / 2, h / 2);
   ctx.rotate(turn);
   ctx.translate(-cx * k, -cz * k);
-  ctx.drawImage(data.image, -MAP_HALF * k, -MAP_HALF * k, MAP_HALF * 2 * k, MAP_HALF * 2 * k);
-  // fog of war over undiscovered cells
-  ctx.fillStyle = "rgba(18,20,31,0.62)";
-  for (let j = 0; j < SEEN_N; j++)
-    for (let i = 0; i < SEEN_N; i++) if (!data.seen[j * SEEN_N + i]) ctx.fillRect((i * SEEN_CELL - MAP_HALF) * k, (j * SEEN_CELL - MAP_HALF) * k, SEEN_CELL * k + 1, SEEN_CELL * k + 1);
+  // the minimap only ever shows a small disc: copy just that part of the baked image
+  const view = full ? Infinity : Math.hypot(w, h) / 2 / k;
+  const off = (x: number, z: number, pad = 3) => Math.abs(x - cx) > view + pad || Math.abs(z - cz) > view + pad;
+  if (full) ctx.drawImage(data.image, -MAP_HALF * k, -MAP_HALF * k, MAP_HALF * 2 * k, MAP_HALF * 2 * k);
+  else {
+    const px = data.image.width / (MAP_HALF * 2);
+    ctx.drawImage(data.image, (cx - view + MAP_HALF) * px, (cz - view + MAP_HALF) * px, view * 2 * px, view * 2 * px, (cx - view) * k, (cz - view) * k, view * 2 * k, view * 2 * k);
+  }
+  // fog of war over undiscovered cells: one tiny cached image, rebuilt only when something is discovered
+  const smooth = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(fogLayer(data.seen), -MAP_HALF * k, -MAP_HALF * k, SEEN_N * SEEN_CELL * k, SEEN_N * SEEN_CELL * k);
+  ctx.imageSmoothingEnabled = smooth;
   const dot = (x: number, z: number, r: number, fill: string, shape: "o" | "s" | "d" | "t" = "o") => {
+    if (off(x, z)) return;
     ctx.beginPath();
     const X = x * k, Z = z * k;
     if (shape === "o") ctx.arc(X, Z, r, 0, 7);
@@ -43,6 +69,7 @@ function drawMap(ctx: CanvasRenderingContext2D, data: MapData, w: number, h: num
     ctx.fillText(text, x * k, z * k + dy);
   };
   for (const n of islands) {
+    if (off(n.x, n.z, n.w)) continue;
     ctx.beginPath();
     ctx.arc(n.x * k, n.z * k, n.w * k, 0, 7);
     ctx.fillStyle = "rgba(143,190,110,0.75)";

@@ -2,6 +2,7 @@
 import * as T from "three";
 import { skyUniforms, createSky } from "../sky";
 import { sunDirection } from "../nature";
+import { ENV } from "../env";
 
 const NOISE = `
 float sfH(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }
@@ -78,13 +79,34 @@ export function heroSurfaces(mat: T.MeshStandardMaterial) {
 }
 
 /** Holographic foil for magic items (works on lit and unlit materials). */
-export const foil = (mat: T.Material) =>
-  patch(mat, "itemfoil", { uFoilT: skyUniforms.uTime }, "uniform float uFoilT;", "#include <color_fragment>", `{
+export const foil = (mat: T.Material) => {
+  if (mat.userData.foil) return; // shared materials must only be patched once
+  mat.userData.foil = true;
+  const glow = !!(mat as T.MeshStandardMaterial).emissive;
+  // glowing items: the glow itself has to shimmer, or it washes the colours out
+  if (glow)
+    patch(mat, "itemfoilglow", { uFoilT: skyUniforms.uTime }, "uniform float uFoilT;", "#include <emissivemap_fragment>", `{
+    vec3 v = normalize(cameraPosition - vSfW);
+    float a = dot(normalize(vSfN), v);
+    vec3 hue = 0.5 + 0.5 * cos(6.2831 * (a * 1.6 + vSfO.y * 0.9 + uFoilT * 0.12 + vec3(0.0, 0.33, 0.67)));
+    totalEmissiveRadiance = mix(totalEmissiveRadiance, hue * dot(totalEmissiveRadiance, vec3(0.45)), 0.72);
+  }`);
+  // the uniform may only be declared once per shader, or the whole material fails to compile
+  patch(mat, "itemfoil", { uFoilT: skyUniforms.uTime }, glow ? "" : "uniform float uFoilT;", "#include <color_fragment>", `{
     vec3 v = normalize(cameraPosition - vSfW);
     float a = dot(normalize(vSfN), v);
     vec3 hue = 0.5 + 0.5 * cos(6.2831 * (a * 1.6 + vSfO.y * 0.8 + uFoilT * 0.12 + vec3(0.0, 0.33, 0.67)));
     diffuseColor.rgb = mix(diffuseColor.rgb, hue * 1.4, 0.45);
   }`);
+};
+
+/** Faint sky-coloured rim by day; at night the shared moonlight rim (env.ts) takes over. */
+export const fresnel = (mat: T.Material, color: number, strength: number) => {
+  const uRimCol = { value: new T.Color(color) };
+  mat.userData.rim = uRimCol;
+  patch(mat, "rim", { uRimEnv: { value: ENV }, uRimCol }, "uniform vec4 uRimEnv; uniform vec3 uRimCol;", "#include <emissivemap_fragment>",
+    `totalEmissiveRadiance += uRimCol * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0) * ${strength.toFixed(2)} * (1.0 - uRimEnv.y) * (1.0 - smoothstep(0.5, 0.9, vSfN.y));`); // not on flat turf
+};
 
 /** Thin cloth lights up when the sun is behind it. */
 export const translucent = (mat: T.Material, color = 0xffc98a) =>

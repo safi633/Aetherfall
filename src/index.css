@@ -169,7 +169,8 @@ kbd { font: 700 12px var(--sans); padding: 2px 4px; color: var(--gold); }
 
 /* ---------------- HUD editor ---------------- */
 .editor { z-index: 40; touch-action: none; }
-.editor .hud { z-index: 1; }
+.editor .hud { z-index: auto; }
+.editor .hi.selected { z-index: 3; }
 .hi.editing { outline: 1px dashed #f4efe6aa; outline-offset: 2px; cursor: move; }
 .hi.editing > :not(.handle) { pointer-events: none; }
 .hi.selected { outline: 2px solid var(--gold); }
@@ -194,7 +195,7 @@ kbd { font: 700 12px var(--sans); padding: 2px 4px; color: var(--gold); }
 @media (orientation: portrait) { .panel.selector { grid-template-columns: 1fr; } .selector .preview { height: 40vh; } }
 .hurtfx { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
 .hurtfx.burn { box-shadow: inset 0 0 90px 30px rgba(255, 90, 10, 0.7); animation: pulse 0.7s ease-in-out infinite; }
-.hurtfx.freeze { box-shadow: inset 0 0 130px 50px rgba(190, 232, 255, 0.85); backdrop-filter: saturate(0.6); }
+.hurtfx.freeze { box-shadow: inset 0 0 130px 50px rgba(190, 232, 255, 0.85); }
 .warnline { position: fixed; top: 26%; left: 50%; transform: translateX(-50%); z-index: 6; pointer-events: none; font-weight: 800; padding: 6px 14px; white-space: nowrap; }
 .compass em { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); font-style: normal; font-size: 11px; opacity: 0.85; }
 
@@ -216,3 +217,58 @@ button:focus-visible::before { opacity: 0.85; transform: scale(1.1); animation: 
 button:active:not(:disabled)::before, button.tb.on::before { opacity: 1; transform: scale(1.18); animation: none; transition-duration: 0.05s; }
 button:disabled::before { opacity: 0; animation: none; }
 @media (prefers-reduced-motion: reduce) { button::before { animation: none; transition: none; } }
+
+/* ---------------- round HUD with one thin light-gold rim ----------------
+   No backdrop blur or stacked filters here: they cost a full extra pass on phone GPUs. */
+:root { --rim: 1.25px solid rgba(255, 224, 160, 0.82); --fill: rgba(14, 16, 28, 0.42); }
+@media (pointer: coarse) {
+  /* clear of rounded corners, the punch hole and the gesture bar */
+  :root { --st: max(env(safe-area-inset-top), 10px); --sr: max(env(safe-area-inset-right), 18px); --sb: max(env(safe-area-inset-bottom), 14px); --sl: max(env(safe-area-inset-left), 18px); }
+}
+.hud .glass, .warnline { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; background: var(--fill); border: var(--rim); }
+.hud .bar { border: var(--rim); box-sizing: border-box; height: 16px; background: var(--fill); }
+.hud .ebar span { display: inline-block; padding: 1px 12px; border: var(--rim); border-radius: 999px; background: var(--fill); }
+.hud .ebar .bar { display: block; height: 11px; }
+.hud .ebar.boss .bar { height: 15px; }
+.hud .compass { border-radius: 999px; overflow: visible; }
+.hud .compass span { overflow: hidden; }
+.hud .tb, .hud .round, .hud .minimap, .hud .ability {
+  box-sizing: border-box; border-radius: 50%; border: var(--rim); background: var(--fill); filter: none; flex: none; padding: 0;
+}
+.hud .tb { width: 54px; height: 54px; }
+.hud .round { width: 48px; height: 48px; }
+.hud .tb svg { width: 27px; height: 27px; }
+.hud .tb:active, .hud .tb.on { color: #ffe2a3; filter: none; background: rgba(150, 108, 30, 0.55); box-shadow: 0 0 10px rgba(255, 207, 110, 0.85); }
+.hud .round:active { background: rgba(150, 108, 30, 0.55); }
+.hud .round:hover, .hud .round:focus-visible, .hud .minimap:hover, .hud .minimap:focus-visible { filter: none; box-shadow: 0 0 9px rgba(255, 207, 110, 0.8); }
+.hud .tb.dim { opacity: 0.45; }
+.hud .tb em { right: -2px; top: -2px; min-width: 18px; padding: 0 2px; line-height: 18px; text-align: center; border: var(--rim); border-radius: 999px; background: var(--fill); }
+.hud .minimap canvas { display: block; border-radius: 50%; opacity: 0.95; }
+.hud .ability { width: 68px; height: 68px; }
+.hud .ability kbd { bottom: 3px; right: 50%; transform: translateX(50%); font-size: 10px; }
+.stick { border: var(--rim); background: var(--fill); box-sizing: border-box; }
+.stick div { border: var(--rim); }
+.hud.phone .hi-attack .tb, .hi-attack .tb { width: 80px; height: 80px; }
+.hud .hi-attack .tb svg { width: 44px; height: 44px; }
+.hud .hi-block .tb, .hud .hi-leap .tb, .hud .hi-dash .tb { width: 50px; height: 50px; }
+.hud .hi-interact .tb { width: 52px; height: 52px; }
+/* attack in the corner; jump, Q and sprint in an arc; block and leap above; 12px or more between all */
+.hi-attack { right: var(--sr); bottom: var(--sb); }
+.hi-jump { right: calc(var(--sr) + 109px); bottom: calc(var(--sb) + 13px); }
+.hi-blast { right: calc(var(--sr) + 81px); bottom: calc(var(--sb) + 81px); }
+.hi-sprint { right: calc(var(--sr) + 13px); bottom: calc(var(--sb) + 109px); }
+.hi-block { right: calc(var(--sr) + 23px); bottom: calc(var(--sb) + 175px); }
+.hi-leap { right: calc(var(--sr) + 85px); bottom: calc(var(--sb) + 151px); }
+.hi-dash { right: calc(var(--sr) + 153px); bottom: calc(var(--sb) + 71px); }
+.hi-interact { right: calc(var(--sr) + 186px); bottom: calc(var(--sb) + 4px); }
+.hi-map { top: calc(var(--st) + 61px); }
+.hi-minimap { right: calc(var(--sr) + 58px); }
+.stats { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); z-index: 25; pointer-events: none; white-space: nowrap; font: 11px/1.4 ui-monospace, monospace !important; padding: 1px 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.55); color: #fff; }
+
+/* short phones: the map button sits left of the minimap, so Block keeps its 12px gap */
+@media (pointer: coarse) and (max-height: 380px) {
+  .hi-map { top: var(--st); right: calc(var(--sr) + 164px); }
+}
+
+/* optional cinema bars over the menu's drone shots */
+.letterbox { position: absolute; inset: 0; pointer-events: none; z-index: 2; border-block: 7vh solid #000; }

@@ -129,6 +129,20 @@ function cloth(w: number, h: number, nx: number, ny: number, pin: (i: number, j:
         a[i * 3] += x * f * wi; a[i * 3 + 1] += y * f * wi; a[i * 3 + 2] += z * f * wi;
         a[j * 3] -= x * f * wj; a[j * 3 + 1] -= y * f * wj; a[j * 3 + 2] -= z * f * wj;
       }
+    // hard stretch limit: only ever pulls over-long threads back to 4% above rest
+    for (let it = 0; it < 40; it++)
+      for (const [i, j, len] of links) {
+        const x = a[j * 3] - a[i * 3],
+          y = a[j * 3 + 1] - a[i * 3 + 1],
+          z = a[j * 3 + 2] - a[i * 3 + 2];
+        const d = Math.sqrt(x * x + y * y + z * z);
+        if (d <= len * 1.02) continue;
+        const f = (d - len * 1.02) / d;
+        const wi = pinned[i] ? 0 : pinned[j] ? 1 : 0.5,
+          wj = pinned[j] ? 0 : 1 - wi;
+        a[i * 3] += x * f * wi; a[i * 3 + 1] += y * f * wi; a[i * 3 + 2] += z * f * wi;
+        a[j * 3] -= x * f * wj; a[j * 3 + 1] -= y * f * wj; a[j * 3 + 2] -= z * f * wj;
+      }
     p.needsUpdate = true;
     geo.computeVertexNormals();
   };
@@ -297,6 +311,7 @@ export function createShips(scene: T.Scene, host: Host) {
     flash.position.copy(from);
     flashT = 0.12;
     host.sfx.tone(70, 0.5, "sawtooth", 0.18, 0.3);
+    host.sfx.loud(); // own cannon
     return true;
   }
   const muzzle = new T.Vector3();
@@ -410,7 +425,7 @@ export function createShips(scene: T.Scene, host: Host) {
     update(dt: number, t: number, px: number, pz: number, night: number, targets: Beast[]) {
       lanternMat.color.setRGB(1, 0.56, 0.19).multiplyScalar(0.7 + 3 * night);
       clothAcc += dt;
-      const simulate = clothAcc >= 1 / 30;
+      const simulate = clothAcc >= 1 / 30 - 1e-6; // fixed 30 Hz step at any frame rate
       let best: Ship | null = null,
         bd = 70;
       cannonCool -= dt;
@@ -460,8 +475,8 @@ export function createShips(scene: T.Scene, host: Host) {
         const d = hypot(px - s.x, pz - s.z);
         s.root.visible = d < 260; // distance culling
         if (d < bd) { bd = d; best = s; }
-        if (i === driven || s.beached) { if (i === driven || d < 90) s.cloths.forEach((c) => simulate && c.step(min(clothAcc, 1 / 20), t + i)); continue; }
-        if (simulate && d < 110) s.cloths.forEach((c) => c.step(min(clothAcc, 1 / 20), t + i));
+        if (i === driven || s.beached) { if (i === driven || d < 90) s.cloths.forEach((c) => simulate && c.step(1 / 30, t + i)); continue; }
+        if (simulate && d < 110) s.cloths.forEach((c) => c.step(1 / 30, t + i));
         s.fire -= dt;
         const foe = targets.find((k) => !k.dead && k.engaged && hypot(k.pos.x - s.x, k.pos.z - s.z) < 55);
         const b = balls.find((q) => q.life <= 0);
@@ -477,7 +492,7 @@ export function createShips(scene: T.Scene, host: Host) {
           if (d < 90) host.sfx.tone(70, 0.5, "sawtooth", 0.18 * (1 - d / 100), 0.3);
         }
       }
-      if (simulate) clothAcc = 0;
+      if (simulate) clothAcc = Math.min(1 / 30, clothAcc - 1 / 30); // keep the remainder, never spiral
       for (const b of balls) {
         if (b.life <= 0) continue;
         b.life -= dt;
