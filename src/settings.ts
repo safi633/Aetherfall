@@ -45,7 +45,7 @@ export const isPhone = () => matchMedia("(pointer: coarse)").matches;
 
 export const defaultSettings = (): Settings => ({
   sens: 1, invertY: false, sprintToggle: false, bindings: { ...DEFAULT_BINDINGS },
-  quality: "high", fps: 60, shake: true, reduceFlash: false, blood: true, hero: "knight", mapRotate: false, volume: 0.8, mute: false, music: true, musicVolume: 0.8, saver: false, stats: false, letterbox: false,
+  quality: "high", fps: 60, shake: true, reduceFlash: false, blood: true, hero: "knight", mapRotate: false, volume: 0.5, mute: false, music: true, musicVolume: 0.5, saver: false, stats: false, letterbox: false,
   hud: { phone: {}, pc: {} },
 });
 

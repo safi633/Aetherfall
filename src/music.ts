@@ -6,13 +6,19 @@
  * Effects keep their own gain chain in audio.ts; both share one AudioContext.
  * A small 10 Hz timer does all the work, so nothing here runs or allocates per frame.
  */
-import { biome } from "./world";
+import { biome, islands } from "./world";
 import { CITADEL, shoreR } from "./isle";
 
 export type MusicSettings = { music: boolean; musicVolume: number; mute: boolean };
 
 /** Centre of each biome (its castle): Highcrest, Frosthold, Infernum, Paradise. */
 export const CENTERS: readonly (readonly [number, number])[] = [[0, -20], [-68, -49], [74, -53], [-56, 56]];
+/** Spatial midpoint of the floating islands, used as the music source centre. */
+export const ISLAND_MIDPOINT = {
+  x: islands.reduce((sum, island) => sum + island.x, 0) / islands.length,
+  y: islands.reduce((sum, island) => sum + island.y, 0) / islands.length,
+  z: islands.reduce((sum, island) => sum + island.z, 0) / islands.length,
+};
 export const TUNING = {
   /** Metres past a border before the other track takes over. */
   hysteresis: 3,
@@ -99,6 +105,7 @@ type Track = {
   decks: Deck[];
   cur: number;
   out: GainNode;
+  panner?: PannerNode;
   target: number;
   playing: boolean;
   /** Context time the loop overlap ends, or 0. */
@@ -117,6 +124,7 @@ export class Music {
   private settings: MusicSettings;
   private x = 0;
   private z = 0;
+  private y = 1;
   private menu = true;
   /** 0 = world.mp3, 1 = snow.mp3 */
   private active = 0;
@@ -148,7 +156,21 @@ export class Music {
     this.tracks = ["audio/world.mp3", "audio/snow.mp3"].map((url) => {
       const out = ctx.createGain();
       out.gain.value = 0;
-      out.connect(this.duckGain!);
+      let panner: PannerNode | undefined;
+      if (typeof ctx.createPanner === "function") {
+        panner = ctx.createPanner();
+        panner.panningModel = "HRTF";
+        panner.distanceModel = "inverse";
+        panner.refDistance = 25;
+        panner.maxDistance = 200;
+        panner.rolloffFactor = 0.8;
+        panner.positionX.value = ISLAND_MIDPOINT.x;
+        panner.positionY.value = ISLAND_MIDPOINT.y;
+        panner.positionZ.value = ISLAND_MIDPOINT.z;
+        out.connect(panner).connect(this.duckGain!);
+      } else {
+        out.connect(this.duckGain!);
+      }
       const decks = [0, 1].map(() => {
         const el = new Audio();
         el.preload = "none"; // nothing is downloaded until the track is needed
@@ -157,7 +179,7 @@ export class Music {
         ctx.createMediaElementSource(el).connect(gain).connect(out);
         return { el, gain };
       });
-      return { url, decks, cur: 0, out, target: 0, playing: false, fadeEnd: 0, holdUntil: 0, loops: 0 };
+      return { url, decks, cur: 0, out, panner, target: 0, playing: false, fadeEnd: 0, holdUntil: 0, loops: 0 };
     });
     document.addEventListener("visibilitychange", this.onVisibility);
     addEventListener("pagehide", this.onVisibility);
@@ -167,9 +189,20 @@ export class Music {
   }
 
   /** Listener position. Only stores numbers, so it is safe to call every frame. */
-  place(x: number, z: number) {
+  place(x: number, z: number, y = 1) {
     this.x = x;
     this.z = z;
+    this.y = y;
+    if (this.ctx?.listener) {
+      const listener = this.ctx.listener;
+      if (typeof listener.positionX?.setValueAtTime === "function") {
+        listener.positionX.setValueAtTime(x, this.ctx.currentTime);
+        listener.positionY.setValueAtTime(y, this.ctx.currentTime);
+        listener.positionZ.setValueAtTime(z, this.ctx.currentTime);
+      } else {
+        listener.setPosition?.(x, y, z);
+      }
+    }
   }
   setMenu(on: boolean) {
     this.menu = on;

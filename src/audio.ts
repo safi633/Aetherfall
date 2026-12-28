@@ -5,7 +5,7 @@ export class Sfx {
   private master?: GainNode;
   private noise?: AudioBuffer;
   private filter?: BiquadFilterNode;
-  volume = 0.8;
+  volume = 0.5;
   /** Told about loud combat sounds, so the music can duck. */
   onLoud?: () => void;
   loud() {

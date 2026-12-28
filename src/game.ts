@@ -1982,7 +1982,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     raf = requestAnimationFrame(frame);
     // the music follows the hero; a paused game keeps whatever it was doing
     if (mode !== "pause") music.setMenu(mode === "menu");
-    music.place(heroMover.x, heroMover.z);
+    music.place(heroMover.x, heroMover.z, heroMover.y);
     if (headless) {
       if (mode === "play" && now - hudT > 100) {
         hudT = now;
