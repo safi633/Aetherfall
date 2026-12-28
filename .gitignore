@@ -6,3 +6,5 @@ test-shots
 .backup
 *.map
 *.zip
+# Local secrets written by `elevenlabs onboard`
+/.env

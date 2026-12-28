@@ -14,7 +14,7 @@ type Pose = {
   lh0: number; lk0: number; lh1: number; lk1: number; // legs (hip, knee flexion)
   a0x: number; a0z: number; e0: number; // left arm
   a1x: number; a1z: number; e1: number; // right (sword) arm
-  sw: number; swz: number; // absolute sword pitch, roll
+  sw: number; swz: number; swy: number; // absolute sword pitch, roll, and in-hand twist
   rz: number; rx: number; rootY: number; hipZ: number; // root
 };
 type K = keyof Pose;
@@ -24,7 +24,7 @@ const IDLE: Pose = {
   lh0: 0.07, lk0: 0.1, lh1: -0.07, lk1: 0.1,
   a0x: 0.12, a0z: 0.08, e0: 0.45,
   a1x: 0.62, a1z: 0.05, e1: 1.05,
-  sw: -0.78, swz: -0.08,
+  sw: -0.78, swz: -0.08, swy: 0,
   rz: 0, rx: 0, rootY: 0, hipZ: 0,
 };
 const KEYS = Object.keys(IDLE) as K[];
@@ -154,6 +154,9 @@ export class Animator {
     // locomotion (base layer)
     const walk = clamp(sp / 5.5),
       run = clamp((sp - 5.2) / 3.8);
+    // Carry the sword forward and raised so its point stays clear of the ground.
+    const heroSwordGuard = -0.95 - run * 0.22;
+    const heroSwordRoll = (80 * PI) / 180;
     // stride length follows the leg swing, so planted feet keep pace with the ground
     const swing = (0.72 + 0.28 * run) * Math.sqrt(walk) * (1 + run * 0.15);
     const stride = 2 * (L1 + L2) * sin(Math.max(0.18, swing)) * (1 + 0.35 * run);
@@ -179,11 +182,13 @@ export class Animator {
     tg.sw = -0.78 - run * 0.35 + 0.04 * sin(ph * 2) * walk;
     tg.rootY = 0;
     if (hero) {
-      // reference stance: sword low at the side, blade angled down and forward
+      // Shared ready stance for all playable heroes: a bent arm with the blade
+      // angled forward and up instead of trailing into the ground.
       tg.a1x = 0.14 + run * 0.35 - sn * 0.12 * walk;
-      tg.e1 = 0.38 + run * 0.5;
+      tg.e1 = 0.48 + run * 0.35;
       tg.a1z = 0.04 + run * 0.12;
-      tg.sw = -2.3 + run * 0.4 + 0.03 * sin(ph * 2) * walk;
+      tg.sw = heroSwordGuard + 0.03 * sin(ph * 2) * walk;
+      tg.swy = heroSwordRoll;
       tg.a0x = 0.14 - sn * 0.22 * walk;
       tg.e0 = 0.55 + run * 0.4;
       tg.a0z = -0.04;
@@ -299,9 +304,10 @@ export class Animator {
     if (s.attack) {
       tg = sample(COMBOS[s.attack.combo % 3], s.attack.u);
       if (hero) {
+        tg.swy = heroSwordRoll;
         // ease out of and back into the hero stance
         const edge = max(clamp(1 - s.attack.u / 0.25), clamp((s.attack.u - 0.75) / 0.25));
-        tg.sw += (-2.3 - tg.sw) * edge;
+        tg.sw += (heroSwordGuard - tg.sw) * edge;
         tg.a1x += (0.14 - tg.a1x) * edge;
         tg.e1 += (0.38 - tg.e1) * edge;
       }
@@ -374,8 +380,8 @@ export class Animator {
     r.arms[1].sh.rotation.set(c.a1x, 0, 0.22 + c.a1z);
     r.arms[1].el.rotation.x = c.e1;
     if (!this.stowed) {
-      r.weapon.rotation.x = c.sw - (c.a1x + c.e1);
-      r.weapon.rotation.z = c.swz;
+      r.weapon.rotation.set(c.sw - (c.a1x + c.e1), 0, c.swz);
+      r.weapon.rotateY(c.swy);
       if (r.shield) {
         // keep the shield upright and facing outward whatever the arm does
         _q.copy(r.torso.quaternion).multiply(r.arms[0].sh.quaternion).multiply(r.arms[0].el.quaternion).invert();

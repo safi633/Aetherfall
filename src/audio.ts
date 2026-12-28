@@ -5,6 +5,8 @@ export class Sfx {
   private master?: GainNode;
   private noise?: AudioBuffer;
   private filter?: BiquadFilterNode;
+  private samples = new Map<string, AudioBuffer>();
+  private loadingSamples?: Promise<void>;
   volume = 0.5;
   /** Told about loud combat sounds, so the music can duck. */
   onLoud?: () => void;
@@ -83,6 +85,33 @@ export class Sfx {
   setUnderwater(on: boolean) {
     if (this.filter && this.ctx) this.filter.frequency.setTargetAtTime(on ? 520 : 20000, this.ctx.currentTime, 0.08);
   }
+  /** Preload generated action clips after the first user gesture; playback shares the game SFX bus. */
+  loadActionSounds() {
+    if (this.loadingSamples) return this.loadingSamples;
+    const c = this.context();
+    if (!c) return Promise.resolve();
+    this.loadingSamples = Promise.all([
+      "attack-swing", "attack-impact", "blast-cast", "blast-explosion",
+      "block-parry", "pickup",
+    ].map(async (name) => {
+      try {
+        const response = await fetch(`${import.meta.env.BASE_URL}audio/actions/${name}.mp3`);
+        if (response.ok) this.samples.set(name, await c.decodeAudioData(await response.arrayBuffer()));
+      } catch {
+        // Keep the synthesized fallback if an asset is unavailable.
+      }
+    })).then(() => undefined);
+    return this.loadingSamples;
+  }
+  private playSample(name: string) {
+    const buffer = this.samples.get(name);
+    if (!buffer || !this.ctx || !this.master) return false;
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.master);
+    source.start();
+    return true;
+  }
   door() {
     this.hiss(0.5, 260, 110, 0.22, 2, "lowpass");
     this.tone(95, 0.45, "sawtooth", 0.05, 0.8);
@@ -105,7 +134,8 @@ export class Sfx {
     this.tone(75, 0.4, "sine", 0.25, 0.4);
   }
   unlock() {
-    this.ensure();
+    this.context();
+    void this.loadActionSounds();
   }
   roar(p = 1) {
     this.loud();
@@ -170,17 +200,20 @@ export class Sfx {
     s.stop(t0 + dur + 0.02);
   }
   swing(combo = 0) {
+    if (this.playSample("attack-swing")) return;
     this.hiss(0.22, 500 + combo * 120, 2600, 0.22, 1.2);
     this.tone(160 + combo * 25, 0.12, "triangle", 0.05, 0.6);
   }
   hit() {
     this.loud();
+    if (this.playSample("attack-impact")) return;
     this.hiss(0.12, 3000, 500, 0.35, 0.8);
     this.tone(120, 0.14, "square", 0.14, 0.4);
     this.tone(1400, 0.08, "triangle", 0.08, 0.6);
   }
   clang() {
     this.loud();
+    if (this.playSample("block-parry")) return;
     this.tone(1800, 0.3, "triangle", 0.12, 0.8);
     this.tone(2750, 0.22, "square", 0.05, 0.9);
     this.hiss(0.08, 5000, 2000, 0.2, 2);
@@ -208,12 +241,14 @@ export class Sfx {
     this.tone(130, 1.2, "triangle", 0.14, 0.3, 0.1);
   }
   blastCast() {
+    if (this.playSample("blast-cast")) return;
     this.tone(220, 0.5, "sawtooth", 0.09, 4);
     this.tone(440, 0.5, "sine", 0.1, 3);
     this.hiss(0.5, 400, 4000, 0.18, 1.5);
   }
   explode() {
     this.loud();
+    if (this.playSample("blast-explosion")) return;
     this.hiss(0.8, 1800, 60, 0.5, 0.5, "lowpass");
     this.tone(90, 0.6, "sine", 0.3, 0.3);
     this.tone(500, 0.35, "sawtooth", 0.08, 0.3);
@@ -223,6 +258,7 @@ export class Sfx {
     this.tone(540, 0.3, "triangle", 0.08, 2.5, 0.05);
   }
   pickup() {
+    if (this.playSample("pickup")) return;
     this.tone(880, 0.12, "sine", 0.12, 1.5);
     this.tone(1320, 0.2, "sine", 0.1, 1.2, 0.08);
   }
