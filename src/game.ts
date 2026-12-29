@@ -33,6 +33,11 @@ import { ENV, installEnvShading, skyAt, clockLabel } from "./env";
 import { createDrake, LAIR } from "./drake";
 import { createBiomes } from "./biomes";
 import { createGore } from "./gore";
+import { compactStatic } from "./render/compact";
+import { createStream } from "./stream";
+import { createFires } from "./fire";
+import { grounding, hullGap } from "./shipnav";
+import { createCamBlock } from "./camblock";
 import { countTris, heroRig, type HeroId } from "./heroes";
 import { captureMap } from "./mapcapture";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -97,6 +102,9 @@ type Enemy = {
 export type Mode = "menu" | "play" | "pause";
 export type Hooks = { status: (s: Status) => void; save: (s: SaveData) => void; rest?: () => void };
 
+/** Grass and flower density, and scenery draw distance, per quality preset. */
+const DETAIL: Record<Settings["quality"], [density: number, distance: number]> = { low: [0.65, 0.8], medium: [0.85, 0.95], high: [1, 1.1] };
+
 export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks, initialSettings: Settings) {
   installEnvShading();
   let settings = initialSettings;
@@ -121,29 +129,45 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new T.Vector2(256, 256), 0.32, 0.45, 1.25);
   composer.addPass(bloom);
-  if (coarse) {
-    // bloom is a soft glow: smaller buffers look the same and cost far less fill
-    const full = bloom.setSize.bind(bloom);
-    bloom.setSize = (w, h) => full(Math.round(w * 0.65), Math.round(h * 0.65));
-  }
-  composer.addPass(new OutputPass());
+  // bloom is a soft glow: smaller buffers look the same and cost far less fill
+  let bloomScale = coarse ? 0.65 : 1;
+  const bloomFull = bloom.setSize.bind(bloom);
+  bloom.setSize = (w, h) => bloomFull(Math.round(w * bloomScale), Math.round(h * bloomScale));
+  const output = new OutputPass(); // only needed when the grade pass (which tone maps too) is off
+  composer.addPass(output);
   const refraction = new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType });
   // Quality is never lowered behind the player's back. A device that cannot hold
   // the chosen rate steps the frame rate down (to 30) instead; resolution only
   // changes when the player turns Battery Saver on.
   let fpsCap = 240,
-    slow = 0;
+    slow = 0,
+    capHeld = 0,
+    capWait = 20;
   let refrScale = 0.5,
     dirty = true;
   const bufSize = new T.Vector2();
+  // Optional, off by default: resolution dips in heavy moments and recovers afterwards
+  let dynScale = 1,
+    dynT = 0,
+    dynGood = 0;
+  const dynamicRes = (dt: number, fps: number, target: number) => {
+    if ((dynT += dt) < 1) return;
+    dynT = 0;
+    dynGood = fps > target * 0.95 ? dynGood + 1 : 0;
+    const next = fps < target * 0.85 ? Math.max(0.7, dynScale - 0.1) : dynGood >= 4 ? Math.min(1, dynScale + 0.1) : dynScale;
+    if (Math.abs(next - dynScale) < 0.01) return;
+    dynScale = next;
+    dynGood = 0;
+    resize();
+  };
   const resize = () => {
     const w = canvas.clientWidth || innerWidth,
       h = canvas.clientHeight || innerHeight;
-    const q = settings.quality;
     // phones have far more pixels than the eye can separate at arm's length: High caps at 1.5x (compared by screenshot)
-    const cap = q === "low" ? 0.75 : q === "medium" ? (coarse ? 1.2 : 1.35) : coarse ? 1.5 : 2;
-    const pixels = q === "low" ? 800000 : q === "medium" ? 1700000 : 3200000;
-    const pr = (settings.saver ? 0.75 : 1) * min(q === "low" ? min(devicePixelRatio, 1) * cap : min(devicePixelRatio, cap), Math.sqrt(pixels / (w * h)));
+    // every preset draws the scene at the same resolution, so characters look the same on all of
+    // them; Low and Medium save on effects and far detail instead
+    const cap = coarse ? 1.5 : 2;
+    const pr = (settings.saver ? 0.75 : 1) * (settings.dynRes ? dynScale : 1) * min(devicePixelRatio, cap, Math.sqrt(3200000 / (w * h)));
     renderer.setPixelRatio(pr);
     renderer.setSize(w, h, false);
     composer.setPixelRatio(pr);
@@ -175,17 +199,33 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   scene.add(sun, sun.target, hemi, torchLight, fxLight);
 
   /* ---------------- world ---------------- */
-  const land = landscape(scene, false);
-  const gorge = createGorge(scene, land.phys);
+  // scenery built through this gets 16-bit normals and colours (creatures and cloth are left alone);
+  // the packing itself waits until everything that merges these geometries has run
+  const scenery: T.Object3D[] = [];
+  const packed = <R,>(make: () => R) => {
+    const from = scene.children.length;
+    const made = make();
+    scenery.push(...scene.children.slice(from));
+    return made;
+  };
+  // direct scene children made by the builders below that chunk loading may unload (see stream.ts)
+  const streamable: T.Object3D[] = [];
+  const streamed = <R,>(make: () => R) => {
+    const from = scene.children.length;
+    const made = make();
+    streamable.push(...scene.children.slice(from));
+    return made;
+  };
+  const land = streamed(() => packed(() => landscape(scene, false)));
+  const gorge = packed(() => createGorge(scene, land.phys));
   const phys = land.phys;
   land.water.uniforms.uRefr.value = refraction.texture;
-  createOcean(scene, initialSettings.quality === "low" ? 0.55 : 1);
+  createOcean(scene, initialSettings.quality === "low" ? 0.75 : 1);
   const sfx = new Sfx();
   const music = new Music(() => sfx.context(), initialSettings);
   sfx.onLoud = () => music.duck();
   let heroId: HeroId = settings.hero;
-  let heroDetail = settings.quality === "low" ? 0.4 : 1;
-  let hero = heroRig(scene, heroId, heroDetail);
+  let hero = heroRig(scene, heroId, 1);
   const cape = createCape(scene);
   let capeGust: number | null = null; // test override
   const capeEnv = () => ({
@@ -220,12 +260,6 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   // the waterfall isle's pool: a second, small reflection drawn only when close
   const poolView = new T.Sphere(land.falls.pool, 4),
     poolNear = new T.Vector3(land.falls.pool.x, land.falls.pool.y, land.falls.pool.z);
-  const shade = new T.Mesh(
-    new T.CircleGeometry(0.5, 20),
-    new T.MeshBasicMaterial({ color: 0x1a120a, transparent: true, opacity: 0.3, depthWrite: false }),
-  );
-  shade.rotation.x = -PI / 2;
-  scene.add(shade);
 
   const motes = new T.Points(new T.BufferGeometry(), new T.PointsMaterial({ size: 0.075, transparent: true, opacity: 0.85 }));
   const moteData = new T.BufferAttribute(new Float32Array(600), 3);
@@ -233,7 +267,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   motes.frustumCulled = false;
   scene.add(motes);
   const gore = createGore(scene);
-  const biomes = createBiomes(scene, phys, land.spots);
+  const biomes = streamed(() => packed(() => createBiomes(scene, phys, land.spots)));
   biomes.pondWater.uniforms.uRefr.value = refraction.texture;
   let tod = CONFIG.startTime,
     snowCover = 0.25,
@@ -274,10 +308,10 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       glowAt.set(`${Math.round(v.x / 3)},${Math.round(v.y / 3)},${Math.round(v.z / 3)}`, v);
     }
   });
-  const citadel = createCitadel(scene, phys);
+  const citadel = packed(() => createCitadel(scene, phys));
   const halos = createHalos(scene, [...glowAt.values(), ...citadel.lights]);
   const host: Host = { sfx, shake: (n) => (shake = max(shake, n)), hurt: (d, fx, fz) => hurtPlayer(d, fx, fz), say: (s, d) => say(s, d) };
-  const ships = createShips(scene, host);
+  const ships = createShips(scene, host, (x, z, r) => phys.overlaps(x, z, r, SEA - 0.3, 2.5, 0));
   const krakens = [
     createKraken(scene, host, 0.3, "Reef Kraken", ships.ships, ships.damage),
     createKraken(scene, host, 3.5, "Black Kraken", ships.ships, ships.damage),
@@ -344,10 +378,6 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     rim(rig.mat, rimColor, 0.9);
     rig.mat.userData.rim = rimColor;
     dress(rig.mat, 0.6);
-    const blob = new T.Mesh(shade.geometry, shade.material);
-    blob.rotation.x = -PI / 2;
-    blob.visible = false;
-    scene.add(blob);
     rig.body.scale.setScalar(scale);
     const mover = new Mover(ecfg(scale));
     mover.place(fx, phys.groundAt(fx, fz, hy + 2, 0.5), fz);
@@ -357,7 +387,6 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       dmg: boss ? 14 : 8, speed: boss ? 2.7 : 3.4, aggro: boss ? 11 : 13, cool: 0, struck: false, flash: 0,
       hitAnim: 0, deadT: -1, respawn: 0, knx: 0, knz: 0, vis: 1, px: fx, py: mover.y, pz: fz,
     };
-    rig.body.userData.blob = blob;
     e.lod = lodFor(rig, boss ? "boss" : name);
     enemies.push(e);
     return e;
@@ -403,7 +432,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   let blastCd = 0, castT = -1, castFired = false, springCd = 0, springAnimT = -1, charges = 2, trample = false;
   let comboReset = 0, lastCombo = 2, atkCool = 0, atkBuffer = 0;
   let swimming = false, jumpOut = 0, strokeT = 0, under = false;
-  let camDist = 6, camY = 0, indoor = 0;
+  let camDist = 6, softDist = 6, camY = 0, indoor = 0;
   let targetInfoT = 0, targetEnemy: Enemy | null = null;
   let atk = { active: false, combo: 0, t: 0, dur: 0.5, queued: false, hit: new Set<number>() };
   let mode: Mode = "menu";
@@ -453,6 +482,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     atk.active = false;
     trample = swimming = false;
     camDist = 6;
+    softDist = 6;
     input.held.clear();
     input.pressed.clear();
     cape.reset();
@@ -517,7 +547,6 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     e.deadT = 0;
     e.hp = 0;
     e.respawn = e.boss ? 1e9 : 35;
-    sfx.hit();
     const kx = e.mover.x - heroMover.x,
       kz = e.mover.z - heroMover.z,
       kd = hypot(kx, kz) || 1;
@@ -547,7 +576,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       o.m.removeFromParent();
     }
   }
-  function damageEnemy(e: Enemy, dmg: number, dx: number, dz: number, knock: number, px: number, py: number, pz: number, stagger = true) {
+  function damageEnemy(e: Enemy, dmg: number, dx: number, dz: number, knock: number, px: number, py: number, pz: number, stagger = true, attackImpact = false) {
     if (e.state === "dead") return;
     e.hp = max(0, e.hp - dmg);
     e.flash = 1;
@@ -557,7 +586,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     e.knx = dx * knock;
     e.knz = dz * knock;
     sparks.burst(px, py, pz, 16, 6, 0.4, 0.2, 0xffe8a0, 9);
-    sfx.hit();
+    if (attackImpact) sfx.hit();
     shake = max(shake, 0.18);
     impact(dmg >= 30 ? 0.09 : 0.045);
     targetEnemy = e;
@@ -656,14 +685,14 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       const dx = m.x - heroMover.x,
         dz = m.z - heroMover.z,
         d = hypot(dx, dz) || 1;
-      damageEnemy(e, DMG[atk.combo], dx / d, dz / d, atk.combo === 2 ? 8 : 4.5, px, py, pz);
+      damageEnemy(e, DMG[atk.combo], dx / d, dz / d, atk.combo === 2 ? 8 : 4.5, px, py, pz, true, true);
       stamina = min(100, stamina + 3);
     }
     if (!atk.hit.has(-1) && !drake.dead && drake.engaged)
       for (const s of drake.hitSpheres()) {
         if (hypot(hypot(px - s.p.x, pz - s.p.z), py - s.p.y) > s.r + 0.2 || !reachable(px, py, pz)) continue;
         atk.hit.add(-1);
-        hitDrake(DMG[atk.combo], px, py, pz);
+        hitDrake(DMG[atk.combo], px, py, pz, true);
         break;
       }
     for (let n = 0; n < beasts.length; n++) {
@@ -671,7 +700,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       if (atk.hit.has(-2 - n) || b.dead || hypot(px - b.pos.x, pz - b.pos.z) > 30) continue;
       if (b.hitSpheres().some((s) => hypot(hypot(px - s.p.x, pz - s.p.z), py - s.p.y) <= s.r + 0.35) && reachable(px, py, pz)) {
         atk.hit.add(-2 - n);
-        hitBeast(b, DMG[atk.combo], px, py, pz);
+        hitBeast(b, DMG[atk.combo], px, py, pz, true);
       }
     }
     for (let i = 0; i < land.breakables.length; i++) {
@@ -686,8 +715,9 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     hitstop = max(hitstop, strength);
     if (!settings.reduceFlash) impactT = max(impactT, 0.05);
   }
-  function hitDrake(dmg: number, px: number, py: number, pz: number) {
+  function hitDrake(dmg: number, px: number, py: number, pz: number, attackImpact = false) {
     if (!drake.damage(dmg)) return;
+    if (attackImpact) sfx.hit();
     gore.number(px, py + 0.6, pz, dmg, dmg >= 30);
     gore.spray(px, py, pz, sin(face) * -0.5, -cos(face) * -0.5, drake.hp <= 0);
     sparks.burst(px, py, pz, 14, 6, 0.4, 0.2, 0x66eaff, 9);
@@ -695,8 +725,9 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     impact(dmg >= 30 ? 0.09 : 0.05);
     stamina = min(100, stamina + 3);
   }
-  function hitBeast(b: Beast, dmg: number, px: number, py: number, pz: number) {
+  function hitBeast(b: Beast, dmg: number, px: number, py: number, pz: number, attackImpact = false) {
     if (!b.damage(dmg)) return;
+    if (attackImpact) sfx.hit();
     gore.number(px, py + 0.6, pz, dmg, dmg >= 30);
     gore.spray(px, py, pz, sin(face) * -0.5, -cos(face) * -0.5, b.dead);
     sparks.burst(px, py, pz, 14, 6, 0.4, 0.2, 0xff5aa0, 9);
@@ -839,8 +870,8 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     const offer = (d: number, range: number, label: string, run: () => void) => {
       if (d < range && (!best || d < best.d)) best = { d, label, run };
     };
-    const boat = ships.boardable(hx, hz);
-    if (boat >= 0 && hy < 3)
+    const boat = ships.boardable(hx, hy, hz);
+    if (boat >= 0)
       offer(0.5, 1, "Sail this boat", () => {
         ships.board(boat);
         cape.reset();
@@ -918,6 +949,8 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       tod,
       dragon: drake.dead,
       wyrm: wyrm.beast.dead,
+      boats: ships.snapshot(),
+      helm: ships.driven,
     };
   }
   function save() {
@@ -967,18 +1000,23 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     if (hit("attack")) ships.fireWeapon("cannon", sin(yaw), -cos(yaw), beasts2);
     if (hit("blast")) ships.fireWeapon("harpoon", sin(yaw), -cos(yaw), beasts2);
     const wreck = boat.sunk > 0;
-    if (hit("interact") || wreck || hp <= 0) {
+    let off = hit("interact");
+    if (off && !ships.canLeave(i)) {
+      say("Too far out to swim. Sail closer to the shore", 2.5);
+      off = false;
+    }
+    if (off || wreck || hp <= 0) {
+      // step off beside the hull: onto dry ground if there is any in reach
+      const [nx, nz] = ships.exitSpot(i);
       ships.leave();
-    cape.reset();
-      const rx = cos(boat.yaw), rz = -sin(boat.yaw);
-      let nx = boat.x + rx * 2.2, nz = boat.z + rz * 2.2;
-      // step ashore on whichever side is dry
-      if (waterDepth(nx, nz) > waterDepth(boat.x - rx * 2.2, boat.z - rz * 2.2)) (nx = boat.x - rx * 2.2), (nz = boat.z - rz * 2.2);
+      cape.reset();
       heroMover.place(nx, max(height(nx, nz), SEA - 0.9), nz);
+      lastSafe.set(nx, heroMover.y, nz); // a save made now resumes here, not where you boarded
       say(wreck ? "Your boat is wrecked! Swim for shore" : "You leave the helm", 2.5);
+      save();
     } else {
-      // stand at the stern, riding the deck
-      heroMover.place(boat.x - sin(boat.yaw) * 1.6, boat.y + 0.95, boat.z - cos(boat.yaw) * 1.6);
+      // stand at the helm, riding the deck
+      heroMover.place(...ships.helm(i));
       face = Math.atan2(sin(boat.yaw), -cos(boat.yaw));
     }
     x = heroMover.x;
@@ -1014,6 +1052,9 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   composer.insertPass(grade, composer.passes.length - 1);
   const forest = land.scatters[0];
   const impostors = createImpostors(renderer, scene, forest, (forest as unknown as { mat: T.MeshStandardMaterial }).mat.map);
+  scenery.forEach(compactStatic);
+  const stream = createStream(scene, streamable);
+  const fires = createFires(scene, land.spots.filter((s) => s.type === "campfire")); // every campfire in the world
   const GRADES: [number, number, number, number, number][] = [
     [1.04, 1.01, 0.95, 1.06, 1.02], [0.94, 0.99, 1.08, 0.92, 1.02], [1.1, 0.95, 0.86, 1.02, 1.08],
     [1.04, 0.98, 1.05, 1.1, 1.0], [0.98, 1.0, 1.05, 1.04, 1.0], [1.0, 1.0, 1.03, 1.04, 1.0],
@@ -1021,7 +1062,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   const gradeNow = [1, 1, 1, 1, 1];
   const tmpV = new T.Vector3();
   const gorgeSpheres = [75, 95, 115, 135].map((gx) => new T.Sphere(new T.Vector3(gx, SEA, 72), 11));
-  const reflectHide = [land.water.mesh, biomes.pondWater.mesh, gorge.mesh, shade];
+  const reflectHide = [land.water.mesh, biomes.pondWater.mesh, gorge.mesh];
 
   /* ---------------- fixed-step simulation ---------------- */
   const st = calm();
@@ -1374,7 +1415,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     ships.update(dt, t, x, z, ENV[1], krakens.map((k) => k.beast));
     citadel.update(dt, x, heroMover.y, z);
     // level of detail: the citadel drops its normal map and shadow when far or on Low
-    const detailed = settings.quality !== "low" && hypot(x - CITADEL.x, z - CITADEL.z) < 90;
+    const detailed = hypot(x - CITADEL.x, z - CITADEL.z) < 90;
     citadel.mesh.castShadow = detailed;
     halos.update(ENV[1], pointScale.value * renderer.getPixelRatio());
     const shoved = ships.driven >= 0 ? null : ships.push(heroMover.x, heroMover.y, heroMover.z);
@@ -1490,7 +1531,6 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     hero.body.position.set(x, visY, z);
     hero.body.rotation.y = -face;
     if (!sailing && heroMover.grounded && !swimming && hp > 0 && dashT <= 0) plantFeet(hero, phys, heroMover.y);
-    shade.position.set(x, phys.groundAt(x, z, heroMover.y + 0.3, 0.5) + 0.04, z);
 
     hero.body.updateMatrixWorld(true);
     hero.base.getWorldPosition(_a);
@@ -1535,6 +1575,31 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     pitch = clamp(pitch - input.tilt, -80 * DEG, 85 * DEG);
     input.turn = input.tilt = 0;
   }
+  const camBlock = createCamBlock();
+  const blockSphere = (bx: number, by: number, bz: number, r: number) => camBlock.sphere(bx, by, bz, r);
+  function softBlock(want: number) {
+    camBlock.begin(pivot, -dirV.x, -dirV.y, -dirV.z, want);
+    const reach = want + 12;
+    const near = (p: { x: number; z: number }, extra: number) => abs(p.x - pivot.x) < reach + extra && abs(p.z - pivot.z) < reach + extra;
+    for (const b of beasts)
+      if (near(b.pos, 8))
+        for (const s of b.hitSpheres()) camBlock.sphere(s.p.x, s.p.y, s.p.z, s.r + 0.35);
+    if (near(drake.pos, 8)) for (const s of drake.hitSpheres()) camBlock.sphere(s.p.x, s.p.y, s.p.z, s.r + 0.35);
+    for (const e of enemies)
+      if (e.scale > 1.25 && e.state !== "dead" && near(e.mover, 0)) camBlock.sphere(e.mover.x, e.mover.y + e.scale, e.mover.z, 0.6 * e.scale);
+    for (let i = 0; i < ships.ships.length; i++) {
+      const q = ships.ships[i];
+      if (i === ships.driven || !q.root.visible || q.sunk || !near(q, 12)) continue;
+      const k = q.size;
+      for (let n = -1; n <= 1; n++) camBlock.sphere(q.x + sin(q.yaw) * n * 6 * k, q.root.position.y + 1.6 * k, q.z + cos(q.yaw) * n * 6 * k, 3 * k);
+    }
+    boulders.camSpheres(blockSphere);
+    for (let i = 0; i < land.canopies.length; i++) {
+      const c = land.canopies[i];
+      if (near(c, 0)) camBlock.sphere(c.x, c.y, c.z, c.r, true);
+    }
+    return camBlock.distance();
+  }
   function updateCamera(dt: number, hx: number, hy: number, hz: number) {
     camY += (hy - camY) * (1 - Math.exp(-14 * dt));
     if (abs(hy - camY) > 2.5 || !heroMover.grounded) camY = hy;
@@ -1549,14 +1614,19 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     const rx = cos(yaw) * 0.24,
       rz = sin(yaw) * 0.24;
     let free = 1;
-    for (const [ox, oy, oz] of [[0, 0, 0], [rx, 0, rz], [-rx, 0, -rz], [0, 0.22, 0], [0, -0.22, 0]]) {
+    for (let ray = 0; ray < 5; ray++) {
+      const side = ray === 1 ? 1 : ray === 2 ? -1 : 0,
+        ox = rx * side, oy = ray === 3 ? 0.22 : ray === 4 ? -0.22 : 0, oz = rz * side;
       const sx = pivot.x + ox, sy = pivot.y + oy, sz = pivot.z + oz;
       if (phys.solidAt(sx, sy, sz)) continue;
       free = min(free, phys.rayFree(sx, sy, sz, sx - dirV.x * want, sy - dirV.y * want, sz - dirV.z * want, 0.18));
     }
     const allowed = max(0.35, want * free - 0.15);
     camDist += (allowed - camDist) * (1 - Math.exp(-(allowed < camDist ? 30 : 4) * dt));
-    camera.position.copy(pivot).addScaledVector(dirV, -camDist);
+    // moving creatures and crowns ease in a little more gently, so a sweeping wing never snaps the view
+    const soft = max(0.35, softBlock(want) - 0.15);
+    softDist += (soft - softDist) * (1 - Math.exp(-(soft < softDist ? 14 : 4) * dt));
+    camera.position.copy(pivot).addScaledVector(dirV, -min(camDist, softDist));
     camera.position.y = max(camera.position.y, height(camera.position.x, camera.position.z) + 0.22);
     look.copy(camera.position).add(dirV);
     camera.lookAt(look);
@@ -1603,7 +1673,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     climate.lerp(climates[zone], min(1, dt * 1.4));
     skyUniforms.uHorizon.value.copy(sky.horizon);
     skyUniforms.uTime.value = t;
-    skyUniforms.uMarch.value = settings.quality === "high" ? 1 : 0;
+    skyUniforms.uMarch.value = settings.quality !== "low" ? 1 : 0;
     env.update(tod, sky.night);
     gorge.update(t, sky.night);
     bolts.update(dt, camera.position.x, camera.position.z, sky.night > 0.6 || zone === 2);
@@ -1630,7 +1700,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     atmos.uniforms.uUnder.value = under ? 1 : 0;
     const fog = scene.fog as T.FogExp2;
     fog.color.copy(under ? underFog : skyUniforms.uHorizon.value);
-    fog.density = under ? 0.085 : settings.quality === "low" ? 0.0095 : 0.0068;
+    fog.density = under ? 0.085 : 0.0068;
     motes.visible = zone > 0 && zone < 4;
     if (motes.visible) {
       motes.material.color.setHex(zone === 1 ? 0xffffff : zone === 2 ? 0xffad36 : 0xffa9cf);
@@ -1645,28 +1715,42 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   const lakeSphere = new T.Sphere(new T.Vector3(LAKE.x, LAKE.level, LAKE.z), LAKE.r + 1),
     frustum = new T.Frustum(),
     projView = new T.Matrix4();
+  const splitScatter = (on: boolean) => {
+    for (let i = 0; i < land.batched.length; i++) land.batched[i].split(on);
+  };
   let frameNo = 0;
+  let reflected = false;
+  const drawnAt = new T.Vector3();
   const waters = [new T.Sphere(new T.Vector3(LAKE.x, LAKE.level - 2, LAKE.z), LAKE.r + 7), new T.Sphere(new T.Vector3(POND.x, POND.level - 1, POND.z), POND.r + 6)];
   const inWater = (s: T.Sphere) => waters[0].intersectsSphere(s) || waters[1].intersectsSphere(s);
+  let streamAt = 0;
   function draw() {
     renderer.info.reset();
     skyBox.mesh.position.copy(camera.position);
     camera.updateMatrixWorld();
     // the menu's slow drone shots only need the shadow map every fourth frame
     const nth = frameNo++;
-    renderer.shadowMap.needsUpdate = mode === "menu" ? (nth & 3) === 0 : (settings.quality === "high" && !coarse) || (nth & 1) === 0 || mode !== "play";
-    const reach = settings.quality === "low" ? 60 : 110;
+    const camJump = drawnAt.distanceToSquared(camera.position) > 4; // teleport or cut
+    drawnAt.copy(camera.position);
+    renderer.shadowMap.needsUpdate = mode === "menu" ? (nth & 3) === 0 : !coarse || (nth & 1) === 0 || mode !== "play";
+    const reach = settings.quality === "low" ? 80 : 110;
     const lakeNear = hypot(camera.position.x - LAKE.x, camera.position.z - LAKE.z) < reach,
       pondNear = hypot(camera.position.x - POND.x, camera.position.z - POND.z) < reach * 0.6;
     if ((lakeNear || pondNear) && !under) {
       frustum.setFromProjectionMatrix(projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       if (frustum.intersectsSphere(lakeSphere) || pondNear) {
         land.water.mesh.visible = biomes.pondWater.mesh.visible = false;
+        splitScatter(true);
         // only what lies in or beside the water can be seen through it
         cullPass(scene, inWater);
+        // the shadow map is left for the main pass: drawn here it would lose every caster away from the water
+        const shadows = renderer.shadowMap.needsUpdate;
+        renderer.shadowMap.needsUpdate = false;
         renderer.setRenderTarget(refraction);
         renderer.render(scene, camera);
+        renderer.shadowMap.needsUpdate = shadows;
         restorePass();
+        splitScatter(false);
         renderer.setRenderTarget(null);
         land.water.mesh.visible = biomes.pondWater.mesh.visible = true;
       }
@@ -1677,25 +1761,46 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       nearGorge = inGorge(camera.position.x, camera.position.z, 30);
     frustum.setFromProjectionMatrix(projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const seesWater = nearGorge ? gorgeSpheres.some((q) => frustum.intersectsSphere(q)) : nearLake && frustum.intersectsSphere(lakeSphere);
-    if (settings.quality !== "low" && !under && seesWater) {
+    // phones: reflection and shadows take turns, so every frame costs about the same. The stored
+    // reflection matrix keeps the one-frame-old image where it belongs.
+    const reflectNow = !coarse || mode !== "play" || !renderer.shadowMap.needsUpdate || camJump;
+    if (!under && seesWater && ((reflectNow && (settings.quality !== "low" || (nth & 3) === 1)) || !reflected)) {
+      reflected = true;
       // specks do not survive a faint, rippled, low-resolution reflection
+      splitScatter(true);
       cullPass(scene, (s, m) => !m.userData.tiny && s.radius > camera.position.distanceTo(s.center) * 0.025);
       renderReflection(renderer, scene, camera, nearGorge ? SEA : LAKE.level, reflectHide);
       restorePass();
-    }
+      splitScatter(false);
+    } else if (!seesWater) reflected = false;
     const fallsPool = land.falls.pool;
     const poolSeen = settings.quality === "high" && !under && camera.position.y > fallsPool.y + 0.3 &&
       camera.position.distanceTo(poolNear) < 24 && frustum.setFromProjectionMatrix(projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)).intersectsSphere(poolView);
     if (poolSeen) {
       // only what stands on this isle can show in its pool
+      splitScatter(true);
       cullPass(scene, (s, m) => !m.userData.tiny && s.radius < 20 && s.center.distanceTo(fallsPool) < 18);
       renderReflection(renderer, scene, camera, fallsPool.y, land.falls.poolMeshes, land.falls.reflect);
       restorePass();
+      splitScatter(false);
     }
     land.falls.setPlanar(poolSeen);
     impostors.update(camera.position.x, camera.position.z);
     // The passes swap an odd number of times, so without this the scene would land in the
     // anti-aliased buffer on one frame and the plain one on the next: a visible shimmer.
+    // scenery: one draw per model, filled with the chunks this camera and the shadow box can see
+    frustum.setFromProjectionMatrix(projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    let light: T.Frustum | null = null;
+    if (renderer.shadowMap.needsUpdate) {
+      sun.updateMatrixWorld();
+      sun.target.updateMatrixWorld();
+      sun.shadow.updateMatrices(sun);
+      light = sun.shadow.getFrustum();
+    }
+    stream.update(min(0.1, (performance.now() - streamAt) / 1000), camera.position.x, camera.position.z);
+    streamAt = performance.now();
+    fires.update(t, camera.position, ENV[1], (scene.fog as T.FogExp2).density, pointScale.value * renderer.getPixelRatio(), settings.quality);
+    for (const s of land.batched) s.gather(frustum, light, camera.position);
     composer.readBuffer = composer.renderTarget2;
     composer.writeBuffer = composer.renderTarget1;
     composer.render();
@@ -1710,22 +1815,20 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     hero.body.position.set(hx, visY, hz);
     updateCamera(dt, hx, visY, hz);
     if (ships.driven >= 0) {
-      camera.position.addScaledVector(camera.getWorldDirection(tmpV), -5);
-      camera.position.y += 1.6;
+      const big = ships.ships[ships.driven].size === 1; // stand back far enough to see a large hull
+      camera.position.addScaledVector(camera.getWorldDirection(tmpV), big ? -13 : -5);
+      camera.position.y += big ? 3.5 : 1.6;
     }
     const closeUp = camDist < 1.35;
     hero.body.visible = !closeUp && (settings.reduceFlash || hurtT < 0.45 || hp <= 0 || sin(t * 44) > 0);
     cape.update(hero, dt, capeEnv());
-    const low = settings.quality === "low";
-    shade.visible = hp > 0 && !swimming && low;
-    const far = low ? 40 : settings.quality === "medium" ? 55 : 80;
     for (const e of enemies) {
       const m = e.mover,
         body = e.rig.body,
         d = hypot(m.x - hx, m.z - hz);
-      body.visible = e.vis > 0 && d < far;
+      body.visible = e.vis > 0 && d < 80;
       // distance LOD: one merged static mesh instead of a dozen articulated ones
-      const distant = d > (low ? 18 : 30) && e.state !== "dead";
+      const distant = d > 30 && e.state !== "dead";
       e.rig.hips.visible = !distant;
       e.lod!.visible = distant;
       const casts = d < 20;
@@ -1736,9 +1839,6 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       body.position.x = e.px + (m.x - e.px) * alpha;
       body.position.z = e.pz + (m.z - e.pz) * alpha;
       if (e.state !== "dead" || e.deadT <= 2) body.position.y = e.py + (m.y - e.py) * alpha;
-      const blob = body.userData.blob as T.Mesh;
-      blob.visible = low && body.visible && e.state !== "dead";
-      blob.position.set(body.position.x, m.y + 0.04, body.position.z);
       // Fresnel highlight on the targeted enemy
       (e.rig.mat.userData.rim as T.Color).setHex(e === targetEnemy && targetInfoT > 0 ? 0xff7a3a : 0x552233);
     }
@@ -1973,6 +2073,21 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     }
   }
   let headless = false; // tests drive the simulation themselves and skip drawing
+  // A phone can take the GPU away (memory pressure, long background). three.js re-uploads its buffers;
+  // the game waits, then redraws what was only rendered once.
+  let lost = false;
+  const onLost = (e: Event) => {
+    e.preventDefault();
+    lost = true;
+  };
+  const onRestored = () => {
+    lost = false;
+    impostors.rebake();
+    dirty = true;
+    last = performance.now();
+  };
+  canvas.addEventListener("webglcontextlost", onLost);
+  canvas.addEventListener("webglcontextrestored", onRestored);
   /** 0..1 by distance to the nearer of the waterfall's lip and splash point. */
   const fallsLoudness = () => {
     const d = min(camera.position.distanceTo(land.falls.lip), camera.position.distanceTo(land.falls.base));
@@ -1990,7 +2105,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       }
       return;
     }
-    if (document.hidden) return; // nothing is simulated or drawn while hidden
+    if (document.hidden || lost) return; // nothing is simulated or drawn while hidden or without a GPU context
     // the menu aims for 60 and only falls back to 30, never to an uneven rate like 24
     const target = min(mode === "menu" ? min(60, settings.fps) : settings.fps, mode === "menu" && menuSlow > 3 ? 30 : fpsCap, settings.saver ? 30 : 240);
     const interval = 1000 / target;
@@ -2005,8 +2120,16 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       scaleT = 0;
       slow = fpsAvg < target * 0.75 ? slow + 1 : 0;
       if (slow >= 2 && target > 30) fpsCap = 30;
+      // a passing heavy patch must not hold 30 for good: try the chosen rate again, less often each time
+      else if (fpsCap === 30 && (capHeld += 3) >= capWait) {
+        fpsCap = 240;
+        capHeld = slow = 0;
+        capWait = min(320, capWait * 2);
+        fpsAvg = settings.fps;
+      }
     }
     if (dt > 0) fpsAvg += (min(240, 1 / dt) - fpsAvg) * 0.05;
+    if (settings.dynRes && mode === "play") dynamicRes(dt, fpsAvg, target);
     sfx.falls(mode === "play" ? fallsLoudness() : 0);
     if (mode === "menu") {
       menuSlow = menuSlow > 3 ? menuSlow : max(0, menuSlow + (fpsAvg < 45 && menuT > 2 ? dt : -dt));
@@ -2184,14 +2307,13 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     if (e.state === "windup") rig.mat.emissive.setRGB(0.25 + 0.1 * sin(t * 30), 0.02, 0);
   }
 
-  function setHero(id: HeroId, detail: number) {
-    if (id === heroId && detail === heroDetail) return;
+  function setHero(id: HeroId) {
+    if (id === heroId) return;
     heroId = id;
-    heroDetail = detail;
     const pos = hero.body.position.clone(),
       ry = hero.body.rotation.y;
     hero.dispose();
-    hero = heroRig(scene, id, detail);
+    hero = heroRig(scene, id, 1);
     cape.reset();
     heroAnim = new Animator(hero);
     rim(hero.mat, heroRim);
@@ -2201,47 +2323,39 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   }
 
   function applySettings(next: Settings) {
-    if (next.fps !== settings.fps) fpsCap = 240; // a new choice gets a fresh chance
-    const qualityChanged = next.quality !== settings.quality || next.saver !== settings.saver || !applied;
+    if (next.fps !== settings.fps) (fpsCap = 240), (capWait = 20), (capHeld = 0); // a new choice gets a fresh chance
+    const qualityChanged = next.quality !== settings.quality || next.saver !== settings.saver || next.dynRes !== settings.dynRes || !applied;
+    if (next.dynRes !== settings.dynRes) dynScale = 1;
     settings = next;
     sfx.setVolume(next.volume, next.mute);
     music.apply(next);
     gore.enabled = next.blood;
     if (!next.blood) gore.clear();
-    setHero(next.hero, next.quality === "low" ? 0.4 : 1);
+    setHero(next.hero);
     dirty = true;
     if (!qualityChanged) return;
     applied = true;
     const q = next.quality;
-    sun.castShadow = q !== "low";
-    const size = q === "high" ? (coarse ? 1536 : 2048) : 1024;
+    const size = coarse ? 1536 : 2048;
+    sun.castShadow = true;
     if (sun.shadow.mapSize.x !== size) {
       sun.shadow.mapSize.setScalar(size);
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     }
-    bloom.enabled = q !== "low";
-    atmos.pass.enabled = grade.enabled = q !== "low";
-    const samples = q === "high" ? (coarse ? 2 : 4) : q === "medium" && !coarse ? 2 : 0;
+    bloomScale = q === "low" ? 0.4 : q === "medium" ? 0.55 : coarse ? 0.65 : 1;
+    atmos.setSteps(q === "low" ? 5 : 8);
+    output.enabled = false;
+    const samples = coarse ? 2 : 4;
     for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
       // only the buffer the scene is drawn into needs anti-aliasing (draw() pins it to this one)
       rt.samples = rt === composer.renderTarget2 ? samples : 0;
       rt.dispose();
     }
-    refrScale = q === "low" ? 0.28 : q === "medium" ? 0.42 : 0.55;
-    skyBox.mat.defines.SKY_OCTAVES = q === "low" ? 3 : q === "medium" ? 4 : 5;
+    refrScale = q === "low" ? 0.4 : q === "medium" ? 0.48 : 0.55;
+    skyBox.mat.defines.SKY_OCTAVES = q === "high" ? 5 : 4;
     skyBox.mat.needsUpdate = true;
-    land.setDetail(q === "low" ? 0.35 : q === "medium" ? 0.65 : 1, q === "low" ? 0.6 : q === "medium" ? 0.85 : 1.1);
-    scene.traverse((o) => {
-      const m = (o as T.Mesh).material as T.MeshStandardMaterial | undefined;
-      if (!m || Array.isArray(m) || !m.isMeshStandardMaterial) return;
-      if (m.normalMap) m.userData.nm = m.normalMap;
-      const nm = q === "low" ? null : (m.userData.nm ?? null);
-      if (m.normalMap !== nm) {
-        m.normalMap = nm;
-        m.needsUpdate = true;
-      }
-    });
+    land.setDetail(...DETAIL[q]);
     resize();
   }
   let applied = false;
@@ -2252,6 +2366,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
   let mapImage: HTMLCanvasElement | null = null;
   const worldMap = () => mapImage ?? (mapImage = renderMap());
   const renderMap = () => {
+    stream.loadAll(); // the map shows the whole world
     const image = captureMap(renderer, scene, land, camera.position, () => {
     skyAt(0.45, climates[0]);
     hemi.intensity = 1.7;
@@ -2264,7 +2379,8 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     ENV[0] = 0.6;
     ENV[1] = 0;
     }, [skyBox.mesh, hero.body, ...enemies.map((e) => e.rig.body), drake.rig.root, ...gems, wyrm.body, ...ships.ships.map((q) => q.root)]);
-    land.setDetail(settings.quality === "low" ? 0.35 : settings.quality === "medium" ? 0.65 : 1, settings.quality === "low" ? 0.6 : settings.quality === "medium" ? 0.85 : 1.1);
+    stream.release();
+    land.setDetail(...DETAIL[settings.quality]);
     dirty = true;
     return image;
   };
@@ -2331,6 +2447,9 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       krakens.forEach((k) => k.reset());
       ships.reset();
       teleport(data.x, data.z, data.y, data.yaw, true);
+      if (data.helm !== undefined && data.helm >= 0) ships.board(data.helm);
+      if (data.boats) ships.restore(data.boats);
+      if (ships.driven >= 0) heroMover.place(...ships.helm(ships.driven));
       hp = data.hp;
       stamina = data.stamina;
       emit();
@@ -2343,6 +2462,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     },
     travel(i: number) {
       if (i === 4 || !seals.includes(i) || hp <= 0) return; // no teleport up to the isles
+      ships.leave(); // otherwise the helm would pull you straight back to the boat
       teleport(realms[i].x, realms[i].z + 22, castleBase(i));
       sfx.portal();
     },
@@ -2376,6 +2496,8 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       setTime: (v: number) => (tod = v),
       time: () => tod,
       snow: (v: number) => (snowCover = v),
+      stream: () => stream.stats(),
+      fires,
       memory: () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? 0, fpsCap }),
       setHeadless: (v: boolean) => {
         headless = v;
@@ -2460,6 +2582,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       wyrm,
       krakens,
       ships,
+      nav: { hullGap, grounding: (i: number) => grounding(ships.ships[i], ships.ships[i].size, (x, z, r) => phys.overlaps(x, z, r, SEA - 0.3, 2.5, 0)) },
       citadel,
       beasts,
       setView: (y: number, p: number) => {
@@ -2483,6 +2606,8 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     },
     dispose() {
       cancelAnimationFrame(raf);
+      canvas.removeEventListener("webglcontextlost", onLost);
+      canvas.removeEventListener("webglcontextrestored", onRestored);
       window.removeEventListener("resize", resize);
       window.removeEventListener("orientationchange", resize);
       ro.disconnect();
@@ -2490,6 +2615,7 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
       sfx.close();
       land.dispose();
       biomes.dispose();
+      fires.dispose();
       drake.dispose();
       wyrm.dispose();
       ships.dispose();

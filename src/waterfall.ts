@@ -8,14 +8,22 @@ import * as T from "three";
 import { ENV } from "./env";
 import { SKY_GLSL, skyUniforms } from "./sky";
 
+// No sin() in the hash: phone GPUs lose its precision once game time grows, which can
+// blank the water. The lattice repeats every 64 units, so time offsets can be wrapped.
 const NOISE = /* glsl */ `
-  float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float h21(vec2 p){ p = mod(p, 64.0); vec3 q = fract(p.xyx * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
     return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
 `;
+/** Half-strength scene fog, so the landmark stays readable from across the map. */
+const HAZE = /* glsl */ `
+  #ifdef USE_FOG
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, (1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth)) * 0.45);
+  #endif
+`;
 
 export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z: number; w: number }, level: number) {
-  const uniforms = T.UniformsUtils.merge([T.UniformsLib.fog, { uTime: { value: 0 }, uScale: { value: 600 }, uLight: { value: 1 } }]);
+  const uniforms = T.UniformsUtils.merge([T.UniformsLib.fog, { uTime: { value: 0 }, uScale: { value: 600 }, uLight: { value: 1 }, uTint: { value: new T.Color(1, 1, 1) } }]);
   const root = new T.Group();
   const out = new T.Vector2(-0.5, 0.87).normalize(); // side of the isle it pours from
   const side = new T.Vector2(-out.y, out.x);
@@ -28,7 +36,7 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
     const m = new T.ShaderMaterial({
       uniforms,
       vertexShader: `uniform float uTime; uniform float uScale;\n#include <fog_pars_vertex>\n${NOISE}\n${vertexShader}`,
-      fragmentShader: `uniform float uTime; uniform float uLight;\n#include <fog_pars_fragment>\n${NOISE}\n${fragmentShader}`,
+      fragmentShader: `uniform float uTime; uniform float uLight; uniform vec3 uTint;\n#include <fog_pars_fragment>\n${NOISE}\n${fragmentShader}`,
       transparent: true,
       depthWrite: false,
       side: T.DoubleSide,
@@ -39,48 +47,64 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
     return m;
   };
 
-  /* strands: ribbons along a falling arc, each with its own phase */
-  const strandMat = material(
-    /* glsl */ `attribute float aPhase; varying vec2 vUv; varying float vPh;
+  /* a continuous core sheet with faster strands over it, both along a falling arc.
+     Ribbons widen with camera distance so the fall never thins to nothing. */
+  const ribbonVert = /* glsl */ `attribute float aPhase; attribute vec3 aOff; varying vec2 vUv; varying float vPh;
     void main(){ vUv = uv; vPh = aPhase; vec3 p = position;
       float fall = 1.0 - uv.y;
+      float grow = clamp((distance(cameraPosition, p) - 25.0) / 60.0, 0.0, 1.6);
+      p += aOff * grow;
       p.x += sin(uTime*3.1 + uv.y*17.0 + aPhase*6.0) * 0.22 * fall;
       p.z += cos(uTime*2.3 + uv.y*13.0 + aPhase*4.0) * 0.22 * fall;
       vec4 mvPosition = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mvPosition;
       #include <fog_vertex>
-    }`,
-    /* glsl */ `varying vec2 vUv; varying float vPh;
+    }`;
+  const ribbonMat = (core: boolean) =>
+    material(
+      ribbonVert,
+      /* glsl */ `varying vec2 vUv; varying float vPh;
     void main(){
-      // flow: the pattern travels from the lip (uv.y = 1) down to the lake
-      float f = vUv.y * 14.0 + uTime * 6.5 + vPh * 9.0;
-      float n = vn(vec2(vUv.x * 5.0 + vPh * 7.0, f)) * 0.65 + vn(vec2(vUv.x * 11.0, f * 2.3)) * 0.35;
-      float edge = smoothstep(0.0, 0.28, vUv.x) * smoothstep(1.0, 0.72, vUv.x);
-      float a = edge * smoothstep(0.22, 0.68, n + (vUv.y - 0.6) * 0.25) * 0.95;
+      // flow: the pattern travels from the lip (uv.y = 1) down to the lake, looping without a jump
+      float f = vUv.y * ${core ? "9.0" : "14.0"} + mod(uTime * ${core ? "5.0" : "6.5"}, 64.0) + vPh * 9.0;
+      float n = vn(vec2(vUv.x * ${core ? "7.0" : "5.0"} + vPh * 7.0, f)) * 0.65 + vn(vec2(vUv.x * 13.0, f * 2.0)) * 0.35;
+      float edge = smoothstep(0.0, ${core ? "0.22" : "0.28"}, vUv.x) * smoothstep(1.0, ${core ? "0.78" : "0.72"}, vUv.x);
+      float a = edge * ${core ? "(0.62 + 0.33 * smoothstep(0.3, 0.7, n))" : "smoothstep(0.22, 0.68, n + (vUv.y - 0.6) * 0.2) * 0.95"};
+      // rounded off where it leaves the rock and where it meets the lake
+      a *= smoothstep(1.0, 0.985, vUv.y) * smoothstep(0.0, 0.025, vUv.y);
       if (a < 0.02) discard;
-      gl_FragColor = vec4(mix(vec3(0.34, 0.62, 0.78), vec3(0.96, 0.99, 1.0), n) * uLight, a);
+      vec3 col = mix(vec3(0.09, 0.34, 0.56), vec3(0.9, 0.96, 1.0), smoothstep(0.28, 0.74, n));
+      gl_FragColor = vec4(col * uTint * uLight, a);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
-      #include <fog_fragment>
+      ${HAZE}
     }`,
-  );
-  const offsets = [-1.35, -0.7, -0.1, 0.55, 1.2];
-  offsets.forEach((o, i) => {
-    const g = new T.PlaneGeometry(1, 1, 3, 48);
+    );
+  const ribbon = (mat: T.ShaderMaterial, phase: number, width: number, widen: number, offset: number, arc: number, order: number) => {
+    const g = new T.PlaneGeometry(1, 1, 4, 48);
     const p = g.attributes.position,
       uv = g.attributes.uv;
-    const width = 0.62 + (i % 3) * 0.22;
+    const off = new Float32Array(p.count * 3);
     for (let k = 0; k < p.count; k++) {
       const u = uv.getX(k),
         d = 1 - uv.getY(k); // 0 at the lip
-      const reach = Math.sqrt(d) * (1.9 + (i % 2) * 0.7); // ballistic arc
-      const spread = (u - 0.5) * width * (1 + d * 1.6) + o * (1 + d * 0.5);
+      const reach = Math.sqrt(d) * arc; // ballistic arc
+      const spread = (u - 0.5) * width * (1 + d * widen) + offset * (1 + d * 0.5);
       p.setXYZ(k, lipX + out.x * reach + side.x * spread, isle.y - 0.1 - d * drop, lipZ + out.y * reach + side.y * spread);
+      off[k * 3] = side.x * spread;
+      off[k * 3 + 2] = side.y * spread;
     }
-    g.setAttribute("aPhase", new T.BufferAttribute(new Float32Array(p.count).fill(i * 0.37), 1));
+    g.setAttribute("aOff", new T.BufferAttribute(off, 3));
+    g.setAttribute("aPhase", new T.BufferAttribute(new Float32Array(p.count).fill(phase), 1));
     g.computeBoundingSphere();
+    g.boundingSphere!.radius += 6; // room for the distance widening
     geos.push(g);
-    root.add(new T.Mesh(g, strandMat));
-  });
+    const mesh = new T.Mesh(g, mat);
+    mesh.renderOrder = order;
+    root.add(mesh);
+  };
+  ribbon(ribbonMat(true), 0.11, 2.8, 0.9, 0, 2.1, 2);
+  const strandMat = ribbonMat(false);
+  [-1.35, -0.7, -0.1, 0.55, 1.2].forEach((o, i) => ribbon(strandMat, i * 0.37, 0.62 + (i % 3) * 0.22, 1.6, o, 1.9 + (i % 2) * 0.7, 2.1));
 
   /* spring pool and the channel that feeds the lip */
   // the source pool sits towards the lip, leaving the rest of the isle for the keep
@@ -93,7 +117,7 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
     matrix: new T.Matrix4(),
   };
   const poolMat = new T.ShaderMaterial({
-    uniforms: { ...uniforms, ...skyUniforms, uTime: uniforms.uTime, uLight: uniforms.uLight, uRefl: { value: reflect.target.texture }, uReflMat: { value: reflect.matrix }, uPlanar: { value: 0 } },
+    uniforms: { ...uniforms, ...skyUniforms, uTime: uniforms.uTime, uLight: uniforms.uLight, uTint: uniforms.uTint, uRefl: { value: reflect.target.texture }, uReflMat: { value: reflect.matrix }, uPlanar: { value: 0 } },
     defines: { SKY_OCTAVES: 3 },
     transparent: true,
     depthWrite: false,
@@ -103,7 +127,7 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
     void main(){ vW = (modelMatrix * vec4(position,1.0)).xyz; vec4 mvPosition = viewMatrix * vec4(vW,1.0); gl_Position = projectionMatrix * mvPosition;
       #include <fog_vertex>
     }`,
-    fragmentShader: /* glsl */ `uniform float uLight, uPlanar; uniform sampler2D uRefl; uniform mat4 uReflMat; varying vec3 vW;
+    fragmentShader: /* glsl */ `uniform float uLight, uPlanar; uniform vec3 uTint; uniform sampler2D uRefl; uniform mat4 uReflMat; varying vec3 vW;
     ${SKY_GLSL}
     #include <fog_pars_fragment>
     ${NOISE}
@@ -143,7 +167,7 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
       float edge = smoothstep(0.16, 0.0, shore + (n - 0.5) * 0.16);
       float lip = smoothstep(${(isle.w * 0.22).toFixed(2)}, ${(isle.w * 0.31).toFixed(2)}, along) * smoothstep(0.3, 0.65, n);
       float foam = clamp(edge * 0.7 + smoothstep(0.72, 0.95, n) * 0.35 + lip * 0.8, 0.0, 1.0);
-      col = mix(col, vec3(0.75, 0.93, 1.0) * uLight, foam);
+      col = mix(col, vec3(0.75, 0.93, 1.0) * uTint * uLight, foam);
       gl_FragColor = vec4(col, 0.94 * smoothstep(-0.02, 0.1, shore + (n - 0.5) * 0.08));
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -176,7 +200,7 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
       float life = fract(uTime * (0.35 + position.z * 0.4) + position.x);
       float a = position.y * 6.2831, r = 0.4 + life * (1.3 + position.x * 2.4);
       vec3 p = vec3(${baseX.toFixed(2)} + cos(a) * r, ${level.toFixed(2)} + sin(life * 3.1416) * (0.6 + position.z * 3.2), ${baseZ.toFixed(2)} + sin(a) * r);
-      vA = sin(life * 3.1416) * 0.17;
+      vA = sin(life * 3.1416) * 0.32;
       vec4 mvPosition = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mvPosition;
       gl_PointSize = min(90.0, uScale * (0.3 + life * 0.85) / max(1.0, -mvPosition.z));
       #include <fog_vertex>
@@ -184,13 +208,43 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
     /* glsl */ `varying float vA;
     void main(){
       float d = length(gl_PointCoord - 0.5) * 2.0;
-      gl_FragColor = vec4(vec3(0.9, 0.97, 1.0) * uLight, vA * smoothstep(1.0, 0.2, d));
+      gl_FragColor = vec4(vec3(0.82, 0.92, 1.0) * uTint * uLight, vA * smoothstep(1.0, 0.2, d));
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       #include <fog_fragment>
     }`,
   );
   root.add(new T.Points(spray, sprayMat));
+
+  // slow, large puffs that hang over the landing and make it visible from far away
+  const M = 36;
+  const mistSeeds = new Float32Array(M * 3);
+  for (let i = 0; i < M * 3; i++) mistSeeds[i] = Math.random();
+  const mist = new T.BufferGeometry();
+  mist.setAttribute("position", new T.BufferAttribute(mistSeeds, 3));
+  mist.boundingSphere = new T.Sphere(new T.Vector3(baseX, level + 2, baseZ), 12);
+  geos.push(mist);
+  const mistMat = material(
+    /* glsl */ `varying float vA;
+    void main(){
+      float life = fract(uTime * (0.07 + position.z * 0.06) + position.x);
+      float a = position.y * 6.2831, r = 0.3 + life * 4.2 * (0.4 + position.z);
+      vec3 p = vec3(${baseX.toFixed(2)} + cos(a) * r, ${level.toFixed(2)} + 0.5 + life * (1.0 + position.x * 3.0), ${baseZ.toFixed(2)} + sin(a) * r);
+      vA = sin(life * 3.1416) * 0.2;
+      vec4 mvPosition = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mvPosition;
+      gl_PointSize = min(220.0, uScale * (1.6 + life * 2.4) / max(1.0, -mvPosition.z));
+      #include <fog_vertex>
+    }`,
+    /* glsl */ `varying float vA;
+    void main(){
+      float d = length(gl_PointCoord - 0.5) * 2.0;
+      gl_FragColor = vec4(vec3(0.78, 0.88, 0.96) * uTint * uLight, vA * smoothstep(1.0, 0.0, d));
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      ${HAZE}
+    }`,
+  );
+  root.add(new T.Points(mist, mistMat));
 
   const foam = new T.CircleGeometry(4.6, 36).rotateX(-Math.PI / 2).translate(baseX, level + 0.09, baseZ);
   geos.push(foam);
@@ -202,7 +256,7 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
     /* glsl */ `varying vec2 vUv;
     void main(){
       vec2 c = vUv - 0.5; float r = length(c) * 2.0, a = atan(c.y, c.x);
-      float n = vn(vec2(a * 6.0, r * 9.0 - uTime * 3.0)) * 0.6 + vn(vUv * 34.0 + uTime) * 0.4;
+      float n = vn(vec2(a * 6.0, r * 9.0 - mod(uTime * 3.0, 64.0))) * 0.6 + vn(vUv * 34.0 + mod(uTime, 64.0)) * 0.4;
       float al = smoothstep(1.0, 0.15, r) * smoothstep(0.38, 0.72, n);
       // splash rings: three circles that keep widening and fading
       for (int i = 0; i < 3; i++) {
@@ -211,7 +265,7 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
         al = max(al, smoothstep(0.055, 0.0, d) * (1.0 - p) * 0.9);
       }
       if (al < 0.02) discard;
-      gl_FragColor = vec4(vec3(0.95, 0.99, 1.0) * uLight, al * 0.85);
+      gl_FragColor = vec4(vec3(0.95, 0.99, 1.0) * uTint * uLight, al * 0.9);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       #include <fog_fragment>
@@ -219,7 +273,7 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
   );
   root.add(new T.Mesh(foam, foamMat));
   // after the lake (renderOrder 1): none of these write depth, so order decides what shows
-  root.children.forEach((o) => (o.renderOrder = (o as T.Points).isPoints ? 3 : 2));
+  root.children.forEach((o) => (o.renderOrder ||= (o as T.Points).isPoints ? 3 : 2));
   scene.add(root);
 
   return {
@@ -235,7 +289,9 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
     },
     update(t: number) {
       uniforms.uTime.value = t;
-      uniforms.uLight.value = 1 - ENV[1] * 0.77; // so the water does not glow at night
+      // moonlit, not self-lit: dim and cool at night
+      uniforms.uLight.value = 1 - ENV[1] * 0.87;
+      uniforms.uTint.value.setRGB(1 - ENV[1] * 0.4, 1 - ENV[1] * 0.22, 1);
       uniforms.uScale.value = innerHeight * Math.min(2, devicePixelRatio) * 0.8;
     },
     dispose() {

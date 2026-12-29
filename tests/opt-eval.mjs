@@ -1,0 +1,21 @@
+// Run a script body in a started test game. usage: node tests/opt-eval.mjs <dist-test dir> <file.js>
+import { chromium, devices } from "playwright";
+import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+const browser = await chromium.launch({ args: ["--disable-dev-shm-usage", "--no-zygote", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const page = await (await browser.newContext({ viewport: { width: 452, height: 203 }, isMobile: true, hasTouch: true, userAgent: devices["Pixel 7"].userAgent })).newPage();
+page.setDefaultTimeout(300000);
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.on("console", (m) => m.type() === "error" && !/file:|Fetch API/.test(m.text()) && errors.push(m.text().slice(0, 500)));
+await page.goto("file://" + resolve(process.argv[2]) + "/index.html");
+await page.waitForSelector(".screen.title");
+await page.evaluate(() => window.__game.debug.setHeadless(true));
+await page.keyboard.press("Enter");
+await page.waitForTimeout(500);
+const press = (t) => page.evaluate((t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === t)?.click(), t);
+await press("New Game"); await page.waitForTimeout(2000); await press("Select");
+await page.waitForFunction(() => window.__game.debug.state().mode === "play", null, { polling: 500 });
+console.log(await page.evaluate(`(async () => { const d = window.__game.debug; d.setPeaceful(true); d.setTime(0.4); ${readFileSync(process.argv[3], "utf8")} })()`));
+if (errors.length) console.log("errors", errors.slice(0, 5));
+await browser.close();

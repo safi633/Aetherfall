@@ -14,6 +14,7 @@ import { realms, PI, sin, cos, hypot, abs, clamp } from "./world";
 
 type BG = T.BufferGeometry;
 type Mat = "stone" | "wood" | "glow";
+let ironBand: T.MeshStandardMaterial | undefined; // one material for every door band
 /** Window glass for lit keeps; its opacity follows the night (see biomes.ts). */
 export const paneMaterial = new T.MeshBasicMaterial({ color: new T.Color(2.4, 1.35, 0.45), transparent: true, opacity: 0, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide });
 type Opening = { c: number; w: number; y0: number; y1: number; frame?: boolean };
@@ -243,11 +244,13 @@ export function buildCastle(phys: Physics, o: CastleOpts): CastleResult {
           if (axis === "x") B(p0, p1, y0, y1, f - ft / 2, f + ft / 2, WOOD, "wood", false);
           else B(f - ft / 2, f + ft / 2, y0, y1, p0, p1, WOOD, "wood", false);
         };
-        sub(l - fw, l, op.y0 - fw, op.y1 + fw);
-        sub(rr, rr + fw, op.y0 - fw, op.y1 + fw);
-        sub(l, rr, op.y1, op.y1 + fw);
-        sub(l, rr, op.y0 - fw, op.y0);
-        sub(l, rr, op.y0 + (op.y1 - op.y0) / 2 - 0.04, op.y0 + (op.y1 - op.y0) / 2 + 0.04);
+        // lap the frame slightly into the opening: faces flush with the stone reveal z-fought (flicker)
+        const e = 0.015;
+        sub(l - fw, l + e, op.y0 - fw, op.y1 + fw);
+        sub(rr - e, rr + fw, op.y0 - fw, op.y1 + fw);
+        sub(l + e, rr - e, op.y1 - e, op.y1 + fw);
+        sub(l + e, rr - e, op.y0 - fw, op.y0 + e);
+        sub(l + e, rr - e, op.y0 + (op.y1 - op.y0) / 2 - 0.04, op.y0 + (op.y1 - op.y0) / 2 + 0.04);
       }
     }
   }
@@ -471,11 +474,8 @@ export function buildCastle(phys: Physics, o: CastleOpts): CastleResult {
     m.position.set((-side * 0.85) * s, 2.1 * s, 0);
     m.castShadow = m.receiveShadow = true;
     // iron bands
-    for (const by of [0.9, 3.2]) {
-      const band = new T.Mesh(new T.BoxGeometry(1.72 * s, 0.14 * s, 0.26 * s), new T.MeshStandardMaterial({ color: 0x2c2c34, metalness: 0.7, roughness: 0.4 }));
-      band.position.set(0, (by - 2.1) * s, 0);
-      m.add(band);
-    }
+    const bands = [0.9, 3.2].map((by) => new T.BoxGeometry(1.72 * s, 0.14 * s, 0.26 * s).translate(0, (by - 2.1) * s, 0));
+    m.add(new T.Mesh(mergeGeometries(bands)!, (ironBand ??= new T.MeshStandardMaterial({ color: 0x2c2c34, metalness: 0.7, roughness: 0.4 }))));
     piv.add(m);
     group.add(piv);
     leaves.push(piv);

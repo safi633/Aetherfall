@@ -7,6 +7,27 @@
     npm run preview      # serve the release build locally
     node serve.mjs       # same, without installing anything (needs dist/)
 
+## Chunk loading and unloading (plan and as built)
+In simple words:
+- **Chunk size:** the game's own scenery cells. Trees 56 m, rocks 64 m, bushes 56 m, grass 32 m, flowers 48 m,
+  logs 40 m, built props 40-64 m (palms and shore plants use their own cells).
+- **What goes in a chunk:** trees, rocks, bushes, grass, flowers, logs, shore plants and small built props.
+- **Load distance:** 200 m from the camera, measured from a point up to 24 m *ahead* of where you or your boat
+  are moving. **Unload distance:** 230 m. The 30 m gap stops a chunk from reloading again and again.
+  Trees and rocks are only drawn within about 160 m (High), so they are loaded well before they can be seen.
+- **Spread over frames:** at most 6 chunks load and 12 unload per frame, nearest first. After fast travel,
+  respawn or Continue (a jump of 25 m or more) everything in range loads at once.
+- **What "unload" frees:** the chunk's graphics-card buffers, and the draw buffers shrink to fit what is left.
+  The small placement lists stay in normal memory, so reloading is instant and needs no rebuilding.
+- **Always loaded:** terrain, sea, lakes, lava, gorge, castles, the citadel, floating islands, the waterfall,
+  lights and glows, boats, enemies, bosses, the player, and all collision, save and map data.
+- Code: `src/stream.ts`. Tunables at the top of that file. Check: `node tests/probe.mjs dist-test trips`.
+
+## Campfires
+All ten campfires share one system (`src/fire.ts`): shader flames, embers and smoke, plus a flickering warm light
+from the three shared lamps. Full detail within 32 m, flames only to 110 m, then nothing is drawn (Low: 0.75x of
+those distances and fewer particles). Braziers and torches are unchanged.
+
 ## Biome music
 This replaces the earlier "action sounds only, no music" rule. All action sounds are unchanged.
 
@@ -15,7 +36,7 @@ This replaces the earlier "action sounds only, no music" rule. All action sounds
 | `public/audio/snow.mp3` ("Sia - Snowman", trimmed from 1.50 s to 159.0 s, not re-encoded) | snow biome |
 | `public/audio/world.mp3` ("Golden Brown x Love Story", unchanged) | all other biomes and the menu |
 
-- Volume = chosen volume (default 80%) x smoothstep(e / (e + c)): `e` = metres to the biome edge (border or
+- Volume = chosen volume (default 50%) x smoothstep(e / (e + c)): `e` = metres to the biome edge (border or
   coast), `c` = metres to the biome's castle. Full at the castle, silent at the edge and on the open sea.
 - Tracks change 3 m past a border, with a smooth ramp. Each keeps its own position.
 - Music dips to 60% of its level during loud combat. It pauses while the app is hidden.
@@ -55,7 +76,17 @@ R dash · C dive · M map · Esc or P pause · hold Alt for the cursor.
 **Phone** (landscape): left half joystick, right half camera. Attack, Jump/Rise, Blast, Sprint, Use, Block/Dive,
 Leap, Dash, Map, Pause. Layout editable in Settings → HUD.
 
-**Boats** (three, beached on the shore): E board/leave · move to sail and steer · attack = cannon · Q = harpoon.
+**Boats** (all 13 can be sailed). Stand or swim beside a hull. PC: E board/leave · W/S sail · A/D steer ·
+left click = cannon · Q = harpoon. Phone: Use button to board/leave · joystick sails and steers · Attack = cannon ·
+Blast = harpoon.
+- You step off onto dry ground if it is within reach, else into the water beside the hull. More than 50 m from
+  shore you cannot leave (the current would sweep you away).
+- Ten ships are on autopilot: they circle the island, pull in at two beaches per lap, wait 8 s, turn and carry on.
+  An autopilot ship you leave sails back to its route. The three small player boats stay where you leave them
+  (they start moored just off the beach).
+- Boats are saved: position, damage, state, and whether you were at a helm.
+- Code: `src/shipnav.ts` (navigation), `src/ships.ts`. Checks: `node tests/boats.mjs dist-test`,
+  `node tests/boat-ui.mjs dist-test shots/boat`.
 **Gorge and rope bridge:** east of Mirrormere.
 
 **Settings:** quality Low / Medium / High, frame rate, camera shake, blood effects, minimap rotation, sound.
@@ -100,7 +131,7 @@ Changed: `game.ts`, `anim.ts`, `world.ts`, `land.ts`, `castle.ts`, `models.ts` (
 - Characters and dragon are procedural (built in code), a low-poly interpretation of the references rather
   than sculpted copies. Arm tattoos and armour engraving are simplified to raised lines.
 - Cape and skirt follow the legs with simple rules, not cloth physics; some poses may clip slightly.
-- Low-detail hero models are used on the Low preset; there is no distance-based hero or dragon LOD.
+- All quality presets use the same characters and render resolution; there is no distance-based hero or dragon LOD.
 - No new fireplaces; fire light comes from torches, campfires, braziers and lit windows.
 - Assets are generated in code, so there is no texture or model compression step, and no asset streaming
   (scenery is chunked and distance-culled).

@@ -44,6 +44,7 @@ export function captureMap(renderer: T.WebGLRenderer, scene: T.Scene, land: Land
   cam.lookAt(0, 0, 0);
   // one pass: a 1024 target is small; the memory cost was in drawing every grass tuft
   const TILES = 1;
+  land.batched.forEach((s) => s.split(true));
   const N = MAP_RES / TILES;
   const rt = new T.WebGLRenderTarget(N, N, { type: T.UnsignedByteType }); // linear, so the game reuses these shader programs
   renderer.shadowMap.needsUpdate = false;
@@ -72,6 +73,7 @@ export function captureMap(renderer: T.WebGLRenderer, scene: T.Scene, land: Land
       ctx.putImageData(img, tx * N, ty * N);
     }
   renderer.setRenderTarget(null);
+  land.batched.forEach((s) => s.split(false));
   rt.dispose();
   impostorFade.value = 1;
   UNDERWATER.copy(under);

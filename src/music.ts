@@ -124,7 +124,6 @@ export class Music {
   private settings: MusicSettings;
   private x = 0;
   private z = 0;
-  private y = 1;
   private menu = true;
   /** 0 = world.mp3, 1 = snow.mp3 */
   private active = 0;
@@ -192,7 +191,6 @@ export class Music {
   place(x: number, z: number, y = 1) {
     this.x = x;
     this.z = z;
-    this.y = y;
     if (this.ctx?.listener) {
       const listener = this.ctx.listener;
       if (typeof listener.positionX?.setValueAtTime === "function") {

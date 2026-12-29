@@ -69,10 +69,12 @@ export class Particles {
     this.points = new T.Points(this.geo, mat);
     this.points.frustumCulled = false;
     this.points.renderOrder = 5;
+    this.points.visible = false; // an empty system costs no draw call
     scene.add(this.points);
   }
   emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, color: number, grav = 0, drag = 0, grow = 0) {
     const i = this.head++ % this.n;
+    this.points.visible = true;
     this.pos.set([x, y, z], i * 3);
     this.vel.set([vx, vy, vz], i * 3);
     this.life[i] = this.maxLife[i] = life;
@@ -119,6 +121,7 @@ export class Particles {
       this.col[j + 1] = this.base[j + 1];
       this.col[j + 2] = this.base[j + 2];
     }
+    this.points.visible = any;
     if (any || this.dirty) {
       this.dirty = any;
       for (const k of ["position", "aColor", "aSize", "aAlpha"]) (this.geo.attributes[k] as T.BufferAttribute).needsUpdate = true;

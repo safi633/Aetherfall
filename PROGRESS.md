@@ -1,3 +1,85 @@
+# Pass 4 - chunks, cleanup, campfires, boats (all four done; see BUGS.md and FINAL_REPORT.md)
+## NEXT STEP (resume here)
+1. Phone test (list in FINAL_REPORT.md); tune `FIRE_LOD` (`src/fire.ts`), `STREAM` (`src/stream.ts`) and the helm
+   camera from what you see.
+2. Older open items: load time (map capture), bots.mjs / update.mjs expect an old layout, stage 8 playtests.
+Checks: `npx vite build --mode test --outDir dist-test`, then one at a time: `tests/probe.mjs dist-test spots|trips`,
+`tests/fire-check.mjs`, `tests/boats.mjs`, `tests/boat-ui.mjs`, `tests/shot-at.mjs`; release: `sh tests/smoke3.sh dist`.
+Playable zips: `sh tests/pack.sh dist <name>` -> `releases/`.
+
+---
+# Pass 3 - waterfall, quality presets, cleanup (see FINAL_REPORT.md)
+## NEXT STEP (resume here on "continue")
+1. Phone feedback on Low/Medium frame rate (they now share High's resolution and character detail).
+2. Task 3, chunk loading (not started). Start by separating scenery creation in `land.ts` / `biomes.ts` into
+   per-cell builders, keeping colliders, map capture and enemy spawns global.
+3. Precision-safe noise in `gorge.ts`, `biomes.ts` (lava); wyrm check in `tests/island.mjs`; RENDERINGS NV rows.
+## Done
+- Waterfall fix; identical resolution/AA/shadows/characters on all presets; unused files and 2 packages removed.
+- Release smoke test (load, New Game, move, fight, map, settings, save, Continue): phone Low/Medium/High and PC
+  Low pass with no console errors. PC Medium/High were not run.
+- Tools: `tests/qa.mjs` (screenshots, needs Pillow), `tests/chars.mjs`, `tests/bench.mjs`,
+  `Q=low node tests/opt-smoke.mjs phone dist`.
+
+---
+# Optimisation pass (Stages 1-10)
+Resume here: **next step = Stage 6** (update this line after every stage).
+Build = `npm run build` -> `dist/index.html`. Per-stage check: `node tests/opt-smoke.mjs pc|phone`.
+No GPU on the test machine (SwiftShader): FPS / GPU ms below are NOT phone numbers.
+
+## Stage 1 - baseline and profiling: completed
+Build `dist/index.html` (3,656.58 kB, gzip 2,088 kB). features.mjs 14/14 pass. Smoke (PC) pass.
+Load to title 26-31 s (software GL, includes shader compile). Phone-profile viewport, High:
+
+| spot | draws | tris | alloc KB/frame (warm) | game CPU ms |
+|---|---|---|---|---|
+| start | 519 | 828k | 246 | 3.9 |
+| forest | 411 | 698k | 223 | 4.5 |
+| castle | 244 | 367k | 274 | 3.2 |
+| gorge | 317 | 576k | 542 | 5.4 |
+| sea | 80 | 117k | 336 | 2.8 |
+| lava | 299 | 419k | 256 | 4.1 |
+
+Shadow pass (up to 125 draws) ran every other frame on the phone. Effect cost as share of a software-GL
+frame: refraction+reflection 4-15 %, shadows 6-9 %, atmosphere pass (AO, fog, rays, lamps) 1-7 %,
+grade 0-4 %, clouds and bloom within noise. Performance display (item 58) already existed (Settings).
+Allocation causes found: cloth solver array destructuring, `{...IDLE}` per character per frame,
+`Math.hypot`, lamp `sort`, camera ray arrays. Fixed during profiling -> about 130 KB/frame.
+
+## Stage 2 - visible problems: completed
+- Window flicker: frame faces sat exactly on the stone reveal (z-fighting). Frames now lap 1.5 cm into the
+  opening. Close-ups compared (tests/opt-shot.mjs); flicker itself needs a real GPU to confirm.
+- Camera: new src/camblock.ts (dragon, wyrm, kraken, ships, big enemies, boulders, tree crowns).
+  tests/opt-camera.mjs: camera inside a body/boulder in 114/192 poses before, 0/192 after.
+- Moss/noise: replaced fract(sin()) hash (loses precision on phone GPUs), finest speckle fades with distance.
+  Patch layout differs (new noise field), coverage and softness match. No separate moss mesh, so no z-fight.
+- Stutter: allocation cut, sail cloth solver rewritten (flat arrays). Smoke pass.
+## Stage 3 - culling: completed
+- Frustum (three.js per chunk) and distance culling (scatter farDist, shores, ships, wyrm): already working.
+- Tried horizon + tiny-object culling (amortised): only 0-11 of 216-450 draws. REVERTED.
+- Occlusion: not built (castle spot is already the lightest, ~216 draws). Buried: only the wyrm's eyes.
+- Fixed: 8 empty particle systems were drawn every frame.
+
+## Stage 4 - geometry: completed
+- Instancing, chunked merging, tree impostors, indexed terrain: already working.
+- Added: each ship's 3-6 sails share one draw (cloth solver writes into one buffer); door bands and hall light
+  shafts merged; 1.5 m hysteresis on chunk LOD; static scenery normals/colours packed to 16-bit (after all merges).
+- Start spot: 394->364 draws (main 378->348); gorge 239->216. Screenshots ship/vista: no visible change.
+- Unique geometry is only ~26 MB (chunks share buffers), so BatchedMesh, mesh simplification, terrain sinking LOD
+  and more welding: not needed.
+
+## Stage 5 - pixels and effects: completed
+- Already working: capped resolution (phone High 1.5x = 1356x610), sky drawn last (no overdraw), alpha-test
+  leaves/sails, no transmission materials.
+- Added: tone mapping folded into the grade pass (one full-screen pass less); light rays marched at half
+  resolution and only near the sun; on phones the water reflection updates on the frames without a shadow
+  redraw; "Dynamic resolution" in Settings (off by default, floor 0.7x).
+- Sun / ship / vista compared with the Stage 4 build: no visible change.
+- Not done: half-res clouds/fog (sky already shades visible pixels only), temporal reprojection (ghosting),
+  lower shader precision (cannot be checked for artifacts without a phone GPU).
+
+---
+# Earlier rounds
 # Aetherfall - progress (round 4)
 [x] verified this round · [c] code exists, not verified · [ ] not done
 
@@ -75,7 +157,7 @@ Legend: [x] verified by a run or a rendered frame · [c] written, compiles, NOT 
 
 ## Decisions
 - River gorge runs east of Mirrormere to the sea; nothing else moved.
-- Screen-space effects and planar reflection are off on the Low preset only.
+- (Superseded in pass 3) Low keeps the screen effects and reflections.
 - Boat controls reuse on-foot buttons: move = sail/steer, Attack = cannon, Blast = harpoon, Use = leave helm.
 
 ## Next ("continue")

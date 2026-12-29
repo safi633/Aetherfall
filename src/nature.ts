@@ -4,6 +4,7 @@
  */
 import * as T from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { BatchSet, type Source } from "./render/instbatch";
 import { rng, treeAtlas, rockTexture, normalFrom } from "./textures";
 
 const { sin, cos, atan2, PI, floor, abs, max, min, sqrt } = Math;
@@ -531,13 +532,13 @@ export function natureMaterials() {
 /* Chunked instancing with distance LOD                               */
 /* ------------------------------------------------------------------ */
 type Item = { m: T.Matrix4; c: T.Color | null };
-type Chunk = { x0: number; z0: number; items: Map<number, Item[]>; hi: T.InstancedMesh[]; lo: T.InstancedMesh[] };
+type Chunk = { x0: number; z0: number; items: Map<number, Item[]>; hi: T.InstancedMesh[]; lo: T.InstancedMesh[]; hiSrc: Source[]; loSrc: Source[]; near?: boolean };
 
 export class Scatter {
   chunks = new Map<string, Chunk>();
-  private tmpM = new T.Matrix4();
   private q = new T.Quaternion();
   private e = new T.Euler();
+  private batches = new BatchSet();
   constructor(
     private scene: T.Object3D,
     private mat: T.Material,
@@ -550,7 +551,7 @@ export class Scatter {
       kz = floor(z / cs),
       key = kx + "," + kz;
     let ch = this.chunks.get(key);
-    if (!ch) this.chunks.set(key, (ch = { x0: kx * cs, z0: kz * cs, items: new Map(), hi: [], lo: [] }));
+    if (!ch) this.chunks.set(key, (ch = { x0: kx * cs, z0: kz * cs, items: new Map(), hi: [], lo: [], hiSrc: [], loSrc: [] }));
     const m = new T.Matrix4().compose(
       new T.Vector3(x, y, z),
       this.q.setFromEuler(this.e.set(rx, ry, rz)).clone(),
@@ -582,6 +583,25 @@ export class Scatter {
       });
       ch.items.clear();
     });
+    this.variants.forEach((variant) => {
+      for (const lo of [false, true]) {
+        const chunks: Chunk[] = [],
+          meshes: T.InstancedMesh[] = [];
+        this.chunks.forEach((ch) => {
+          const m = (lo ? ch.lo : ch.hi).find((c) => c.geometry === (lo ? variant.lo : variant.hi));
+          if (m) chunks.push(ch), meshes.push(m);
+        });
+        // far models never cast shadows
+        this.batches.add(meshes, !lo && this.o.shadow).forEach((src, i) => (lo ? chunks[i].loSrc : chunks[i].hiSrc).push(src));
+      }
+    });
+  }
+  /** Picks what the camera and the shadow box see; see render/instbatch.ts. */
+  gather(view: T.Frustum, light: T.Frustum | null, eye: T.Vector3) {
+    this.batches.gather(view, light, eye);
+  }
+  split(on: boolean) {
+    this.batches.split(on);
   }
   setDensity(k: number) {
     this.chunks.forEach((ch) => ch.hi.forEach((m) => {
@@ -596,13 +616,16 @@ export class Scatter {
         dz = max(0, abs(pz - (ch.z0 + cs / 2)) - cs / 2);
       const d = sqrt(dx * dx + dz * dz);
       const hasLo = ch.lo.length > 0;
-      const hi = d < this.o.hiDist,
+      // 3 m of hysteresis: standing on a boundary must not flick between the two models
+      const was = ch.near ?? d < this.o.hiDist;
+      const hi = (ch.near = d < this.o.hiDist + (was ? 1.5 : -1.5)),
         lo = hasLo && !hi && d < this.o.farDist;
-      for (const m of ch.hi) m.visible = hi;
-      for (const m of ch.lo) m.visible = lo;
+      for (let i = 0; i < ch.hiSrc.length; i++) ch.hiSrc[i].on = hi;
+      for (let i = 0; i < ch.loSrc.length; i++) ch.loSrc[i].on = lo;
     });
   }
   dispose() {
+    this.batches.dispose();
     this.chunks.forEach((ch) => [...ch.hi, ...ch.lo].forEach((m) => (m.dispose(), m.parent?.remove(m))));
     this.chunks.clear();
   }
@@ -610,8 +633,5 @@ export class Scatter {
     let n = 0;
     this.chunks.forEach((c) => (n += c.hi.length));
     return n;
-  }
-  matrixTmp() {
-    return this.tmpM;
   }
 }

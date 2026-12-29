@@ -1,3 +1,4 @@
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import * as T from "three";
 import { batch, part } from "./models";
 import { buildCastle, castleMaterials, paneMaterial, type CastleResult } from "./castle";
@@ -63,9 +64,12 @@ export type Land = {
   dock: { x: number; z: number; y: number };
   spots: Spot[];
   setDetail: (density: number, distance: number) => void;
+  canopies: { x: number; y: number; z: number; r: number }[];
   phys: Physics;
   castles: CastleResult[];
   scatters: Scatter[];
+  /** Everything drawn as gathered instance batches: the scatters and the shores. */
+  batched: { gather(view: T.Frustum, light: T.Frustum | null, eye: T.Vector3): void; split(on: boolean): void }[];
   pads: Pad[];
   breakables: Breakable[];
   shards: Shard[];
@@ -177,6 +181,7 @@ export function landscape(scene: T.Scene, light: boolean): Land {
 
   /* ---------------- scenery placement ---------------- */
   const ao: { x: number; z: number; r: number; k: number }[] = [];
+  const canopies: { x: number; y: number; z: number; r: number }[] = [];
   const materials = natureMaterials();
   const treeVars = makeTreeVariants();
   const rockVars = makeRockVariants();
@@ -220,6 +225,13 @@ export function landscape(scene: T.Scene, light: boolean): Land {
     const sy = scale * (0.9 + R() * 0.25);
     scTree.add(v, x, y - 0.12, z, R() * 6.28, scale, sy, scale, undefined, (R() - 0.5) * 0.06, (R() - 0.5) * 0.06);
     phys.cyl(x, z, tv.tr * scale * 1.08 + 0.04, y - 1.5, y + tv.th * sy);
+    if (kind !== "dead") {
+      // the leafy crown: the camera may not come to rest inside it
+      if (!tv.hi.boundingBox) tv.hi.computeBoundingBox();
+      const bb = tv.hi.boundingBox!;
+      const r = Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z) * 0.7 * scale;
+      canopies.push({ x, y: y + bb.max.y * sy - r * 0.95, z, r });
+    }
     ao.push({ x, z, r: 2.6 * scale, k: 0.3 });
   }
   // trees
@@ -621,16 +633,9 @@ export function landscape(scene: T.Scene, light: boolean): Land {
 
   /* ---------------- campfires & signs ---------------- */
   const spots: Spot[] = [];
-  const flameMat = new T.MeshBasicMaterial({ color: new T.Color(4, 1.5, 0.25) });
-  const flameGeo = new T.ConeGeometry(0.24, 0.75, 7);
-  const flames: T.Mesh[] = [];
   const campfire = (name: string, x: number, z: number, y = height(x, z)) => {
     for (let i = 0; i < 8; i++) part(root, "ball", 0x77716a, x + cos(i * 0.785) * 0.55, y + 0.1, z + sin(i * 0.785) * 0.55, 0.16, 0.14, 0.16);
     for (const a of [0.4, 1.9]) part(root, "box", 0x5a3a20, x, y + 0.14, z, 0.9, 0.14, 0.16).rotation.y = a;
-    const f = new T.Mesh(flameGeo, flameMat);
-    f.position.set(x, y + 0.55, z);
-    scene.add(f);
-    flames.push(f);
     phys.cyl(x, z, 0.6, y - 0.5, y + 0.42);
     spots.push({ type: "campfire", id: "fire:" + name, x, y, z, name, text: "" });
   };
@@ -645,26 +650,24 @@ export function landscape(scene: T.Scene, light: boolean): Land {
   campfire("Lakeside", 26.5, 43);
   realms.slice(0, 4).forEach((r) => campfire(r.name + " Gate", r.x + 8, r.z + 21));
   campfire("Skyreach", 25, -17.5, SKY_Y);
-  campfire("Cloudkeep", -45, -18, 18);
   sign("Crossroads", 5, 38, "Roads lead to five keeps. Go where you like. Hold nothing back but your stamina.");
   sign("Mirrormere", 26, 33.5, "Mirrormere. Jump from the dock to swim. Hold Dive to see the bed. Wade out at any shore.");
   sign("Skyreach Launch", 29, 6, "Step on the launch pad to fly up to Skyreach. Step off any floating isle to glide down unharmed.");
   sign("Stepping Isles", -21, 13.5, "Ride the launch pad, and ride each pad in turn up to Cloudkeep.");
   const signText = ["Highcrest. Stairs climb the walls and every floor of the keep.", "Frosthold. The cold keep of the western peaks.", "Infernum. Beware the sentinel in the yard.", "Paradise. Rest a while among the blossoms."];
   realms.slice(0, 4).forEach((r, i) => sign(r.name, r.x - 8, r.z + 21, signText[i]));
-  disposables.push(flameMat, flameGeo);
   batch(root, scene);
 
   /* ---------------- fake light shafts in the great halls ---------------- */
   const shaftMat = new T.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.07, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide });
   const shaftGeo = new T.CylinderGeometry(0.5, 1.1, 4.6, 10, 1, true);
-  for (const c of castles.slice(0, 4))
-    for (const x of [-5.6, 5.6]) {
-      const m = new T.Mesh(shaftGeo, shaftMat);
-      m.position.set(c.origin.x + x, c.origin.y + 2.2, c.origin.z - 2.6);
-      m.rotation.z = x < 0 ? 0.5 : -0.5;
-      scene.add(m);
-    }
+  // one mesh per hall: additive light has no draw order, so merging looks identical
+  for (const c of castles.slice(0, 4)) {
+    const pair = [-5.6, 5.6].map((x) => shaftGeo.clone().rotateZ(x < 0 ? 0.5 : -0.5).translate(c.origin.x + x, c.origin.y + 2.2, c.origin.z - 2.6));
+    const merged = mergeGeometries(pair)!;
+    scene.add(new T.Mesh(merged, shaftMat));
+    disposables.push(merged);
+  }
   disposables.push(shaftMat, shaftGeo);
 
   /* ---------------- breakable crates & barrels ---------------- */
@@ -722,6 +725,7 @@ export function landscape(scene: T.Scene, light: boolean): Land {
   const hideM = new T.Matrix4().makeScale(0, 0, 0);
   const baseDist = scatters.map((s) => ({ hi: s.o.hiDist, far: s.o.farDist }));
   return {
+    canopies,
     water,
     isles,
     falls,
@@ -738,6 +742,7 @@ export function landscape(scene: T.Scene, light: boolean): Land {
     },
     phys,
     scatters,
+    batched: [...scatters, shores.batches],
     castles,
     pads,
     breakables,
@@ -753,7 +758,6 @@ export function landscape(scene: T.Scene, light: boolean): Land {
     },
     update(dt, t, px, py, pz) {
       windTime.value = t;
-      flames.forEach((f, i) => f.scale.set(1 + 0.1 * sin(t * 13 + i), 1 + 0.22 * sin(t * 9 + i * 2), 1 + 0.1 * cos(t * 11 + i)));
       lodT -= dt;
       if (lodT <= 0) {
         lodT = 0.2;

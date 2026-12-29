@@ -7,16 +7,26 @@ import * as T from "three";
 import { Pass, FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { SEA } from "../world";
 
-const MAX_LAMPS = 48, TX = 16, TY = 9, PER = 8;
+const MAX_LAMPS = 48, TX = 16, TY = 9, PER = 8, NOISE = 32;
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
 export function createAtmosPass(camera: T.PerspectiveCamera, lampSpots: T.Vector3[]) {
   const tiles = new Float32Array(TX * PER * TY).fill(-1);
   const tileTex = new T.DataTexture(tiles, TX * PER, TY, T.RedFormat, T.FloatType);
   const lamps = Array.from({ length: MAX_LAMPS }, () => new T.Vector4());
+  const lattice = new Uint8Array(NOISE ** 3);
+  for (let i = 0, seed = 1; i < lattice.length; i++) lattice[i] = (seed = (seed * 48271) % 2147483647) % 256;
+  const noiseTex = new T.Data3DTexture(lattice, NOISE, NOISE, NOISE);
+  noiseTex.format = T.RedFormat;
+  noiseTex.minFilter = noiseTex.magFilter = T.LinearFilter;
+  noiseTex.wrapS = noiseTex.wrapT = noiseTex.wrapR = T.RepeatWrapping;
+  noiseTex.unpackAlignment = 1;
+  noiseTex.needsUpdate = true;
   const uniforms = {
+    tNoise: { value: noiseTex },
     tColor: { value: null as T.Texture | null },
     tDepth: { value: null as T.Texture | null },
+    tRays: { value: null as T.Texture | null },
     uTiles: { value: tileTex },
     uLamps: { value: lamps },
     uInvProj: { value: new T.Matrix4() },
@@ -36,11 +46,13 @@ export function createAtmosPass(camera: T.PerspectiveCamera, lampSpots: T.Vector
   };
   const material = new T.ShaderMaterial({
     uniforms,
+    defines: { FOG_STEPS: 8 },
     vertexShader: VERT,
     depthTest: false,
     depthWrite: false,
     fragmentShader: `
-      uniform sampler2D tColor, tDepth, uTiles;
+      uniform sampler2D tColor, tDepth, uTiles, tRays;
+      uniform mediump sampler3D tNoise;
       uniform vec4 uLamps[${MAX_LAMPS}];
       uniform mat4 uInvProj, uCamW, uProj;
       uniform float uTime, uNight, uIndoor, uUnder, uDensity, uFloor;
@@ -52,9 +64,9 @@ export function createAtmosPass(camera: T.PerspectiveCamera, lampSpots: T.Vector
         return p.xyz / p.w;
       }
       float h3(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+      // value noise from a small repeating 3D texture: one filtered fetch instead of eight sin() hashes
       float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
-        return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x), mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x), f.y),
-                   mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x), mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x), f.y), f.z); }
+        return texture(tNoise, (i + f + 0.5) / ${NOISE}.0).r; }
       void main(){
         float depth = texture2D(tDepth, vUv).x;
         bool sky = depth > 0.99999;
@@ -116,8 +128,8 @@ export function createAtmosPass(camera: T.PerspectiveCamera, lampSpots: T.Vector
         glow *= 1.0 - 0.6 * uIndoor;
         // volumetric fog, thick low down and clear high up
         if (!sky && uUnder < 0.5) {
-          float far = min(dist, 70.0), stp = far / 8.0, acc = 0.0;
-          for (int i = 0; i < 8; i++) {
+          float far = min(dist, 70.0), stp = far / float(FOG_STEPS), acc = 0.0;
+          for (int i = 0; i < FOG_STEPS; i++) {
             vec3 p = cam + rd * stp * (float(i) + rnd);
             float dens = uDensity * exp(-max(p.y - uFloor, 0.0) * 0.17) * (0.35 + 1.3 * n3(p * 0.11 + vec3(uTime * 0.12, 0.0, uTime * 0.07)));
             acc += dens * stp;
@@ -128,22 +140,38 @@ export function createAtmosPass(camera: T.PerspectiveCamera, lampSpots: T.Vector
         }
         col += glow;
         // light rays: march towards the sun; only open sky lets light through
-        if (uSunUv.z > 0.0 && uUnder < 0.5) {
+        if (uSunUv.z > 0.0 && uUnder < 0.5)
+          col += uSunCol * texture2D(tRays, vUv).r * 0.022 * uSunUv.z * smoothstep(0.75, 0.05, length((uSunUv.xy - vUv) * vec2(1.6, 1.0)) * 0.6);
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  const quad = new FullScreenQuad(material);
+  // Light rays are a soft glow: marched at half resolution (a quarter of the pixels) and only near the sun
+  const raysTarget = new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType, depthBuffer: false });
+  uniforms.tRays.value = raysTarget.texture;
+  const raysMaterial = new T.ShaderMaterial({
+    uniforms: { tColor: uniforms.tColor, tDepth: uniforms.tDepth, uSunUv: uniforms.uSunUv },
+    vertexShader: VERT,
+    depthTest: false,
+    depthWrite: false,
+    fragmentShader: `uniform sampler2D tColor, tDepth; uniform vec3 uSunUv; varying vec2 vUv;
+      void main(){
+        float rays = 0.0;
+        if (length((uSunUv.xy - vUv) * vec2(1.6, 1.0)) * 0.6 < 0.76) {
           vec2 p = vUv, step = (uSunUv.xy - vUv) / 28.0;
-          p += step * rnd;
-          float rays = 0.0, fall = 1.0;
+          p += step * fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+          float fall = 1.0;
           for (int i = 0; i < 28; i++) {
             if (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0 && texture2D(tDepth, p).x > 0.99999)
               rays += fall * smoothstep(0.35, 1.6, dot(texture2D(tColor, p).rgb, vec3(0.3, 0.6, 0.1)));
             fall *= 0.95;
             p += step;
           }
-          col += uSunCol * rays * 0.022 * uSunUv.z * smoothstep(0.75, 0.05, length((uSunUv.xy - vUv) * vec2(1.6, 1.0)) * 0.6);
         }
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(rays, 0.0, 0.0, 1.0);
       }`,
   });
-  const quad = new FullScreenQuad(material);
+  const raysQuad = new FullScreenQuad(raysMaterial);
   const v = new T.Vector3(), seen: { p: T.Vector3; d: number }[] = lampSpots.map((p) => ({ p, d: 0 }));
   const counts = new Uint8Array(TX * TY);
 
@@ -151,7 +179,12 @@ export function createAtmosPass(camera: T.PerspectiveCamera, lampSpots: T.Vector
   function bin() {
     const RADIUS = 11;
     for (const s of seen) s.d = s.p.distanceToSquared(camera.position);
-    seen.sort((a, b) => a.d - b.d);
+    for (let i = 1; i < seen.length; i++) {
+      const s = seen[i];
+      let j = i - 1;
+      for (; j >= 0 && seen[j].d > s.d; j--) seen[j + 1] = seen[j];
+      seen[j + 1] = s;
+    }
     tiles.fill(-1);
     counts.fill(0);
     let n = 0;
@@ -193,16 +226,31 @@ export function createAtmosPass(camera: T.PerspectiveCamera, lampSpots: T.Vector
       v.applyMatrix4(camera.projectionMatrix);
       uniforms.uSunUv.value.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, front && s.y > 0.02 ? Math.min(1, s.y * 6) * (1 - uniforms.uNight.value) : 0);
       bin();
+      if (uniforms.uSunUv.value.z > 0 && uniforms.uUnder.value < 0.5) {
+        const w = Math.max(1, read.width >> 1), h = Math.max(1, read.height >> 1);
+        if (raysTarget.width !== w || raysTarget.height !== h) raysTarget.setSize(w, h);
+        renderer.setRenderTarget(raysTarget);
+        raysQuad.render(renderer);
+      }
       renderer.setRenderTarget(this.renderToScreen ? null : write);
       quad.render(renderer);
     }
     dispose() {
       material.dispose();
       tileTex.dispose();
+      noiseTex.dispose();
       quad.dispose();
+      raysTarget.dispose();
+      raysMaterial.dispose();
+      raysQuad.dispose();
     }
   }
-  return { pass: new Atmos(), uniforms, material, lampCount: lampSpots.length };
+  const setSteps = (n: number) => {
+    if (material.defines.FOG_STEPS === n) return;
+    material.defines.FOG_STEPS = n;
+    material.needsUpdate = true;
+  };
+  return { pass: new Atmos(), uniforms, material, setSteps, lampCount: lampSpots.length };
 }
 
 export const GradeShader = {
@@ -231,5 +279,8 @@ export const GradeShader = {
       c = 0.18 * pow(c / 0.18, vec3(uContrast));
       c += uFlash * vec3(1.0, 0.95, 0.85);
       gl_FragColor = vec4(c, 1.0);
+      // last pass on screen: tone mapping and sRGB here, instead of a separate full-screen pass
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
     }`,
 };

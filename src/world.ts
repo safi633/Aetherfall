@@ -1,7 +1,9 @@
 import { isleHeight, SEA, EDGE, CITADEL, shoreR } from "./isle";
 export { SEA };
 
-export const { sin, cos, hypot, abs, max, min, PI } = Math;
+export const { sin, cos, abs, max, min, PI } = Math;
+// Math.hypot allocates on every call in V8; this is the same value for game-sized numbers
+export const hypot = (a: number, b: number, c = 0) => Math.sqrt(a * a + b * b + c * c);
 export const clamp = (n: number, a = 0, b = 1) => max(a, min(b, n));
 export const smooth = (a: number, b: number, v: number) => {
   const t = clamp((v - a) / (b - a));

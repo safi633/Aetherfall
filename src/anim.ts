@@ -110,6 +110,7 @@ const L1 = 0.42,
 
 export class Animator {
   cur: Pose = { ...IDLE };
+  private tg: Pose = { ...IDLE }; // scratch target, reused so posing allocates nothing
   phase = 0;
   t = Math.random() * 10;
   capeX = -0.2;
@@ -148,7 +149,7 @@ export class Animator {
     this.t += dt;
     const t = this.t;
     const hero = !!this.rig.hero;
-    let tg: Pose = { ...IDLE };
+    let tg: Pose = Object.assign(this.tg, IDLE);
     let rate = 14;
     const sp = s.speed;
     // locomotion (base layer)
@@ -156,7 +157,7 @@ export class Animator {
       run = clamp((sp - 5.2) / 3.8);
     // Carry the sword forward and raised so its point stays clear of the ground.
     const heroSwordGuard = -0.95 - run * 0.22;
-    const heroSwordRoll = (80 * PI) / 180;
+    const swordHandTwist = (80 * PI) / 180;
     // stride length follows the leg swing, so planted feet keep pace with the ground
     const swing = (0.72 + 0.28 * run) * Math.sqrt(walk) * (1 + run * 0.15);
     const stride = 2 * (L1 + L2) * sin(Math.max(0.18, swing)) * (1 + 0.35 * run);
@@ -188,7 +189,6 @@ export class Animator {
       tg.e1 = 0.48 + run * 0.35;
       tg.a1z = 0.04 + run * 0.12;
       tg.sw = heroSwordGuard + 0.03 * sin(ph * 2) * walk;
-      tg.swy = heroSwordRoll;
       tg.a0x = 0.14 - sn * 0.22 * walk;
       tg.e0 = 0.55 + run * 0.4;
       tg.a0z = -0.04;
@@ -197,9 +197,9 @@ export class Animator {
     if (!s.grounded) {
       rate = 12;
       if (s.vy > 0.5) {
-        tg = P({ ...tg, lh0: 0.65, lk0: 1.05, lh1: -0.15, lk1: 0.4, a0x: 1.0, a0z: -0.5, e0: 0.6, a1x: 1.25, e1: 0.5, a1z: 0.5, sw: -0.4, tx: 0.08, hx: -0.15 });
+        Object.assign(tg, { lh0: 0.65, lk0: 1.05, lh1: -0.15, lk1: 0.4, a0x: 1.0, a0z: -0.5, e0: 0.6, a1x: 1.25, e1: 0.5, a1z: 0.5, sw: -0.4, tx: 0.08, hx: -0.15 });
       } else {
-        tg = P({ ...tg, lh0: 0.3, lk0: 0.35, lh1: -0.2, lk1: 0.3, a0x: 0.5, a0z: -1.25, e0: 0.3, a1x: 0.5, a1z: 1.25, e1: 0.3, sw: -0.7, tx: -0.05, hx: -0.12 });
+        Object.assign(tg, { lh0: 0.3, lk0: 0.35, lh1: -0.2, lk1: 0.3, a0x: 0.5, a0z: -1.25, e0: 0.3, a1x: 0.5, a1z: 1.25, e1: 0.3, sw: -0.7, tx: -0.05, hx: -0.12 });
       }
     } else if (s.land > 0) {
       const k = ease(s.land);
@@ -229,7 +229,7 @@ export class Animator {
       const stroke = sin(a),
         kick = sin(a * (1.7 + fast));
       const flat = clamp(fwd + dive * 0.8);
-      tg = P({
+      Object.assign(tg, IDLE, {
         tx: 0.1 + 0.2 * fwd - 0.15 * back + 0.15 * dive,
         hx: -0.2 - 0.55 * flat,
         rx: -1.05 * fwd - 0.2 * fast + 0.6 * back - 1.5 * dive + 0.1 * rise,
@@ -250,7 +250,7 @@ export class Animator {
       rate = 9;
     }
     if (s.slam) {
-      tg = P({ ...tg, tx: 0.45, hx: -0.2, lh0: 1.1, lk0: 1.5, lh1: -0.2, lk1: 0.9, a0x: 2.9, a1x: 2.9, e0: 0.5, e1: 0.5, a0z: 0.1, a1z: -0.2, sw: -2.3 });
+      Object.assign(tg, { tx: 0.45, hx: -0.2, lh0: 1.1, lk0: 1.5, lh1: -0.2, lk1: 0.9, a0x: 2.9, a1x: 2.9, e0: 0.5, e1: 0.5, a0z: 0.1, a1z: -0.2, sw: -2.3 });
       rate = 20;
     }
     if (s.dash) {
@@ -285,9 +285,9 @@ export class Animator {
     if (s.spring >= 0) {
       if (s.spring < 0.3) {
         const k = ease(s.spring / 0.3);
-        tg = P({ ...tg, lh0: 0.9 * k, lh1: 0.9 * k, lk0: 1.4 * k, lk1: 1.4 * k, tx: 0.45 * k, a0x: -0.7 * k, a1x: -0.5 * k, e1: 0.4, sw: -0.9 });
+        Object.assign(tg, { lh0: 0.9 * k, lh1: 0.9 * k, lk0: 1.4 * k, lk1: 1.4 * k, tx: 0.45 * k, a0x: -0.7 * k, a1x: -0.5 * k, e1: 0.4, sw: -0.9 });
       } else {
-        tg = P({ ...tg, lh0: 0.1, lh1: -0.1, lk0: 0.1, lk1: 0.15, a0x: 2.9, a1x: 2.8, a0z: -0.4, a1z: 0.4, e0: 0.2, e1: 0.2, sw: -0.1, tx: -0.15, hx: -0.3 });
+        Object.assign(tg, { lh0: 0.1, lh1: -0.1, lk0: 0.1, lk1: 0.15, a0x: 2.9, a1x: 2.8, a0z: -0.4, a1z: 0.4, e0: 0.2, e1: 0.2, sw: -0.1, tx: -0.15, hx: -0.3 });
       }
       rate = 26;
     }
@@ -295,16 +295,15 @@ export class Animator {
       const u = s.cast;
       if (u < 0.4) {
         const k = ease(u / 0.4);
-        tg = P({ ...tg, tx: -0.22 * k, a0x: 0.55 * k, e0: 2.0 * k, a1x: 0.6 * k, e1: 2.1 * k, sw: -0.4, lh0: -0.2 * k, lh1: 0.3 * k, lk0: 0.3 * k });
+        Object.assign(tg, { tx: -0.22 * k, a0x: 0.55 * k, e0: 2.0 * k, a1x: 0.6 * k, e1: 2.1 * k, sw: -0.4, lh0: -0.2 * k, lh1: 0.3 * k, lk0: 0.3 * k });
       } else {
-        tg = P({ ...tg, tx: 0.28, a0x: 1.55, e0: 0.08, a0z: 0.05, a1x: 1.55, e1: 0.08, a1z: -0.05, sw: -1.45, lh0: 0.6, lk0: 0.35, lh1: -0.45, lk1: 0.25 });
+        Object.assign(tg, { tx: 0.28, a0x: 1.55, e0: 0.08, a0z: 0.05, a1x: 1.55, e1: 0.08, a1z: -0.05, sw: -1.45, lh0: 0.6, lk0: 0.35, lh1: -0.45, lk1: 0.25 });
       }
       rate = 26;
     }
     if (s.attack) {
       tg = sample(COMBOS[s.attack.combo % 3], s.attack.u);
       if (hero) {
-        tg.swy = heroSwordRoll;
         // ease out of and back into the hero stance
         const edge = max(clamp(1 - s.attack.u / 0.25), clamp((s.attack.u - 0.75) / 0.25));
         tg.sw += (heroSwordGuard - tg.sw) * edge;
@@ -331,7 +330,7 @@ export class Animator {
       const d = s.dead;
       const buckle = ease(clamp(d / 0.45)),
         fall = ease(clamp((d - 0.3) / 0.75));
-      tg = P({
+      Object.assign(tg, IDLE, {
         tx: -0.35 * buckle,
         hx: -0.5 * buckle,
         lh0: 0.8 * buckle - 0.5 * fall,
@@ -352,6 +351,8 @@ export class Animator {
       });
       rate = 60;
     }
+    // Match the playable character's in-hand sword rotation on every rig.
+    tg.swy = swordHandTwist;
     // smooth towards target
     const k = 1 - Math.exp(-rate * dt);
     const c = this.cur;

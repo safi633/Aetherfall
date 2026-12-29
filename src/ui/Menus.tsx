@@ -113,6 +113,7 @@ export function SettingsPanel({ settings, onChange, onClose, onEditHud, phone, r
             <Row label="Quality"><Seg value={settings.quality} options={[["low", "Low"], ["medium", "Medium"], ["high", "High"]]} onChange={(quality) => set({ quality })} /></Row>
             <Row label="Frame rate"><Seg value={settings.fps} options={[30, 60, 90, 120].filter((f) => f <= 60 || refresh >= f - 5).map((f) => [f, f + " FPS"])} onChange={(fps) => set({ fps })} /></Row>
             <Row label="Battery Saver"><Seg value={settings.saver} options={[[false, "Off"], [true, "On"]]} onChange={(saver) => set({ saver })} /></Row>
+            <Row label="Dynamic resolution"><Seg value={settings.dynRes} options={[[false, "Off"], [true, "On"]]} onChange={(dynRes) => set({ dynRes })} /></Row>
             <Row label="Performance display"><Seg value={settings.stats} options={[[false, "Off"], [true, "On"]]} onChange={(stats) => set({ stats })} /></Row>
             <Row label="Menu cinema bars"><Seg value={settings.letterbox} options={[[false, "Off"], [true, "On"]]} onChange={(letterbox) => set({ letterbox })} /></Row>
             <Row label="Reduce flashes"><Seg value={settings.reduceFlash} options={[[true, "On"], [false, "Off"]]} onChange={(reduceFlash) => set({ reduceFlash })} /></Row>

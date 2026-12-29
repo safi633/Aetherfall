@@ -330,12 +330,13 @@ export function createDrake(scene: T.Scene, w: DrakeWorld) {
   const Q = new T.Quaternion();
 
   /** Spheres that can be struck, in world space. */
+  const spheres = [1.5, 0.65, 0.75, 0.6, 0.95].map((r) => ({ p: new T.Vector3(), r }));
   function hitSpheres() {
     rig.root.updateMatrixWorld(true);
-    const out = [rig.body, rig.neck[2], rig.head, rig.tail[2]].map((o, i) => ({ p: o.getWorldPosition(new T.Vector3()), r: [1.5, 0.65, 0.75, 0.6][i] }));
+    [rig.body, rig.neck[2], rig.head, rig.tail[2]].forEach((o, i) => o.getWorldPosition(spheres[i].p));
     // chest and front legs, within sword reach
-    out.push({ p: rig.body.localToWorld(new T.Vector3(0, -0.75, -1.2)), r: 0.95 });
-    return out;
+    rig.body.localToWorld(spheres[4].p.set(0, -0.75, -1.2));
+    return spheres;
   }
 
   function pose(dt: number, t: number, lookPitch: number) {
@@ -395,7 +396,6 @@ export function createDrake(scene: T.Scene, w: DrakeWorld) {
       if (state === "roost") go("takeoff");
       hp = max(0, hp - dmg);
       hurtPool += dmg;
-      w.sfx.hit();
       if (hp <= 0) {
         go("dead");
         w.sfx.roar(0.6);
@@ -615,4 +615,3 @@ export function createDrake(scene: T.Scene, w: DrakeWorld) {
     },
   };
 }
-export type Drake = ReturnType<typeof createDrake>;

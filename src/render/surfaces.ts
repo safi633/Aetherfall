@@ -5,7 +5,8 @@ import { sunDirection } from "../nature";
 import { ENV } from "../env";
 
 const NOISE = `
-float sfH(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }
+// no sin(): on phone GPUs sin() of large world coordinates loses precision and the noise turns into blocks
+float sfH(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float sfN(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(sfH(i),sfH(i+vec3(1,0,0)),f.x), mix(sfH(i+vec3(0,1,0)),sfH(i+vec3(1,1,0)),f.x), f.y),
              mix(mix(sfH(i+vec3(0,0,1)),sfH(i+vec3(1,0,1)),f.x), mix(sfH(i+vec3(0,1,1)),sfH(i+vec3(1,1,1)),f.x), f.y), f.z); }`;
@@ -50,7 +51,9 @@ export const moss = (mat: T.Material) =>
     float n = sfN(vSfW * 0.55) * 0.65 + sfN(vSfW * 2.3) * 0.35;
     float up = smoothstep(0.5, 0.95, vSfN.y);
     float m = smoothstep(0.52, 0.72, n + up * 0.16 + 0.1 * smoothstep(0.6, 0.9, sfN(vSfW * 0.13)));
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.27, 0.07) * (0.8 + 0.5 * sfN(vSfW * 6.0)), m * 0.78);
+    // the finest speckle fades out before it becomes smaller than a pixel
+    float speck = mix(0.5, sfN(vSfW * 6.0), clamp(1.5 - 6.0 * length(fwidth(vSfW)), 0.0, 1.0));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.27, 0.07) * (0.8 + 0.5 * speck), m * 0.78);
   }`);
 
 /** Armour and cloth get their own roughness/metalness from the vertex colour; gold gets holographic foil. */

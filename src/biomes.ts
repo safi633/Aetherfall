@@ -22,7 +22,7 @@ export type Hazards = { lava: boolean; thorns: boolean; pollen: boolean };
 export function createBiomes(scene: T.Scene, phys: Physics, spots: Spot[]) {
   const R = rng(9177);
   const root = new T.Group();
-  const emitters: { x: number; y: number; z: number; color: number; power: number; always?: boolean }[] = [];
+  const emitters: { x: number; y: number; z: number; color: number; power: number; always?: boolean; fire?: boolean }[] = [];
   const thorns: [number, number, number][] = [],
     pollen: [number, number, number][] = [],
     vents: [number, number, number][] = [],
@@ -36,6 +36,8 @@ export function createBiomes(scene: T.Scene, phys: Physics, spots: Spot[]) {
         z = (R() - 0.5) * 184;
       if (biome(x, z) !== b || !roadClear(x, z) || hypot(x, z - 42) < 9) continue;
       if ([[0, -20], [-68, -49], [74, -53], [-56, 56]].some(([a, c]) => hypot(x - a, z - c) < 26)) continue;
+      // Keep the snow props clear of the ground directly beneath Cloudkeep's floating isle.
+      if (b === 1 && hypot(x + 46, z + 32) < 22) continue;
       if (hypot(x - 46, z - 38) < 24 || hypot(x - POND.x, z - POND.z) < POND.r + 3) continue;
       return [x, z];
     }
@@ -101,15 +103,13 @@ export function createBiomes(scene: T.Scene, phys: Physics, spots: Spot[]) {
   const campfire = (name: string, x: number, z: number) => {
     const y = at(x, z);
     for (let i = 0; i < 8; i++) part(root, "ball", 0x77716a, x + cos(i * 0.785) * 0.55, y + 0.1, z + sin(i * 0.785) * 0.55, 0.16, 0.14, 0.16);
-    flame(x, y + 0.5, z, 0.24, 0.75);
     phys.cyl(x, z, 0.6, y - 0.5, y + 0.42);
     spots.push({ type: "campfire", id: "fire:" + name, x, y, z, name, text: "" });
-    emitters.push({ x, y: y + 1, z, color: 0xff8a30, power: 22, always: true });
   };
   for (const z of [34, 22, 10, -2]) lantern(road(z) + (z % 24 === 10 ? -4.6 : 4.6), z);
   for (const [x, z] of [[-6, 45], [8, -3], [-30, 30], [-44, 42], [30, 58], [-50, -18], [56, -18]]) lantern(x, z);
   for (const [x, z] of [[0, -20], [-68, -49], [74, -53], [-56, 56]]) for (const s of [-3.6, 3.6]) lantern(x + s, z + 19.5);
-  for (const s of spots) if (s.type === "campfire") emitters.push({ x: s.x, y: s.y + 1, z: s.z, color: 0xff8a30, power: 22, always: true });
+  for (const s of spots) if (s.type === "campfire") emitters.push({ x: s.x, y: s.y + 1, z: s.z, color: 0xff8a30, power: 22, always: true, fire: true });
 
   /* ---------------- grassland: cottages, ruins, flower meadows, bramble ---------------- */
   const cottage = (x: number, z: number, ry: number) => {
@@ -208,7 +208,6 @@ export function createBiomes(scene: T.Scene, phys: Physics, spots: Spot[]) {
     const x = -68 - 16 + i * 0.72;
     if (abs(x + 68) > 2.6) icicle(x, height(-68, -49) + 7.45, -49 + 17.55);
   }
-  for (let i = 0; i < 30; i++) icicle(-40 + cos(i * 0.21) * 10.8, 17.1, -26 + sin(i * 0.21) * 10.8);
   // frozen pond
   const ice = new T.Mesh(
     new T.RingGeometry(POND.hole, POND.r, 40, 3).rotateX(-PI / 2),
@@ -559,7 +558,11 @@ export function createBiomes(scene: T.Scene, phys: Physics, spots: Spot[]) {
         if (e) {
           l.position.set(e.x, e.y, e.z);
           l.color.setHex(e.color);
-          l.intensity = e.power * (0.35 + 0.65 * night) * (1 + 0.07 * sin(t * 15 + i * 3));
+          // campfires flicker harder, each in its own rhythm, and the light wanders a little
+          const ph = e.x * 1.7 + e.z,
+            flicker = e.fire ? 0.13 * sin(t * 11 + ph) + 0.08 * sin(t * 23.7 + ph * 2) + 0.05 * sin(t * 4.3 + ph) : 0.07 * sin(t * 15 + i * 3);
+          if (e.fire) l.position.x += 0.06 * sin(t * 13 + ph);
+          l.intensity = e.power * (0.35 + 0.65 * night) * (1 + flicker);
         } else l.intensity = 0;
       });
       // weather follows the player and depends on the biome
@@ -600,4 +603,3 @@ export function createBiomes(scene: T.Scene, phys: Physics, spots: Spot[]) {
     },
   };
 }
-export type Biomes = ReturnType<typeof createBiomes>;

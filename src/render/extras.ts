@@ -73,6 +73,13 @@ export function createBoulders(scene: T.Scene, phys: Physics, spots: [number, nu
   }
 
   return {
+    /** Intact boulders as camera obstacles. */
+    camSpheres(cam: (x: number, y: number, z: number, r: number) => void) {
+      for (let i = 0; i < list.length; i++) {
+        const b = list[i];
+        if (!b.t) cam(b.mesh.position.x, b.mesh.position.y, b.mesh.position.z, b.s * 1.2);
+      }
+    },
     /** Shatters every boulder within `radius` of a blast or slam. */
     blast(x: number, y: number, z: number, radius: number) {
       let hit = false;
@@ -242,6 +249,7 @@ export function createImpostors(renderer: T.WebGLRenderer, scene: T.Scene, fores
   const flat = new T.MeshBasicMaterial({ vertexColors: true, map: atlas, alphaTest: 0.42, side: T.DoubleSide });
   const cam = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 60);
   const cache = new Map<T.BufferGeometry, { geo: T.BufferGeometry; mat: T.Material }>();
+  const bakes: (() => void)[] = [];
   const oldClear = renderer.getClearColor(new T.Color()), oldAlpha = renderer.getClearAlpha();
   const bake = (lo: T.BufferGeometry) => {
     let hit = cache.get(lo);
@@ -253,12 +261,17 @@ export function createImpostors(renderer: T.WebGLRenderer, scene: T.Scene, fores
     cam.position.set(0, b.min.y + h / 2, 30);
     cam.updateProjectionMatrix();
     const m = new T.Mesh(lo, flat);
-    stage.add(m);
-    renderer.setRenderTarget(rt);
-    renderer.setClearColor(0x2f4a1c, 0);
-    renderer.clear();
-    renderer.render(stage, cam);
-    stage.remove(m);
+    const shot = cam.clone();
+    const paint = () => {
+      stage.add(m);
+      renderer.setRenderTarget(rt);
+      renderer.setClearColor(0x2f4a1c, 0);
+      renderer.clear();
+      renderer.render(stage, shot);
+      stage.remove(m);
+    };
+    paint();
+    bakes.push(paint);
     const geo = new T.PlaneGeometry(w * 2, h).translate(0, b.min.y + h / 2, 0);
     const n = geo.attributes.normal;
     for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
@@ -297,7 +310,7 @@ export function createImpostors(renderer: T.WebGLRenderer, scene: T.Scene, fores
   fadeMat.customProgramCacheKey = () => treeMat.customProgramCacheKey() + "fade";
 
   // one instanced draw per tree type for the whole forest; instances outside the band collapse
-  const groups: { x: number; z: number; lo: T.InstancedMesh[] }[] = [];
+  const groups: { x: number; z: number; lo: T.InstancedMesh[]; src: { on: boolean }[] }[] = [];
   const size = forest.o.chunk;
   const lists = new Map<{ geo: T.BufferGeometry; mat: T.Material }, T.InstancedMesh[]>();
   forest.chunks.forEach((ch) => {
@@ -306,7 +319,7 @@ export function createImpostors(renderer: T.WebGLRenderer, scene: T.Scene, fores
       m.material = fadeMat;
       (lists.get(card) ?? lists.set(card, []).get(card)!).push(m);
     }
-    groups.push({ x: ch.x0 + size / 2, z: ch.z0 + size / 2, lo: ch.lo });
+    groups.push({ x: ch.x0 + size / 2, z: ch.z0 + size / 2, lo: ch.lo, src: ch.loSrc });
   });
   const cards: T.InstancedMesh[] = [];
   lists.forEach((meshes, { geo, mat }) => {
@@ -323,6 +336,14 @@ export function createImpostors(renderer: T.WebGLRenderer, scene: T.Scene, fores
   return {
     count: cache.size,
     off: false,
+    /** The card textures are the only thing drawn once: redraw them after a lost GPU context. */
+    rebake() {
+      const color = renderer.getClearColor(new T.Color()),
+        alpha = renderer.getClearAlpha();
+      bakes.forEach((paint) => paint());
+      renderer.setRenderTarget(null);
+      renderer.setClearColor(color, alpha);
+    },
     /** Call after Scatter.update: cards take over beyond the fade band. */
     update(px: number, pz: number) {
       for (const m of cards) m.visible = !this.off;
@@ -330,7 +351,7 @@ export function createImpostors(renderer: T.WebGLRenderer, scene: T.Scene, fores
       if (this.off) return;
       for (const g of groups) {
         const near = hypot(max(0, Math.abs(px - g.x) - size / 2), max(0, Math.abs(pz - g.z) - size / 2));
-        if (near > FADE1) g.lo.forEach((m) => (m.visible = false));
+        if (near > FADE1) for (let i = 0; i < g.src.length; i++) g.src[i].on = false;
       }
     },
   };

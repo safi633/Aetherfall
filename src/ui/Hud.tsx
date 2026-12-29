@@ -1,6 +1,6 @@
 /** In-game HUD. Every element is positioned from one table so it can be moved, resized and faded in the editor. */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ArrowBigUp, ChevronsRight, ChevronsUp, Footprints, Hand, Map as MapIcon, Pause, Shield, Sword, Zap } from "lucide-react";
+import { ArrowBigUp, ChevronsRight, ChevronsUp, Footprints, Hand, Music2, Pause, Shield, Sword, VolumeX, Zap } from "lucide-react";
 import type { HudLayout } from "../settings";
 import { keyName, type Settings } from "../settings";
 import { PI, type Input, type Status } from "../world";
@@ -21,6 +21,7 @@ export type HudProps = {
   mapData: () => MapData;
   onPause: () => void;
   onMap: () => void;
+  onMusicToggle: () => void;
   edit?: { selected: string; grab: (id: string, e: React.PointerEvent, handle: boolean) => void };
 };
 
@@ -176,7 +177,9 @@ export function Hud(p: HudProps) {
         <button className="round" aria-label="Pause" onClick={inert ? undefined : p.onPause}><Pause size={20} /></button>
       </Item>
       <Item id="map" p={p}>
-        <button className="round" aria-label="Map" onClick={inert ? undefined : p.onMap}><MapIcon size={20} /></button>
+        <button className="round" aria-label={p.settings.music ? "Turn music off" : "Turn music on"} aria-pressed={p.settings.music} onClick={inert ? undefined : p.onMusicToggle}>
+          {p.settings.music ? <Music2 size={20} /> : <VolumeX size={20} />}
+        </button>
       </Item>
       {s.message && !p.edit && <div className="notice glass">{s.message}</div>}
       {s.sign && !p.edit && <div className="signtext glass">{s.sign}</div>}

@@ -9,7 +9,8 @@ export async function open({ phone = false, width = 1280, height = 720, quality,
   page.setDefaultTimeout(150000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => (m.type() === "error" || /THREE\..*(error|warn)|WebGL/i.test(m.text())) && errors.push(m.text().slice(0, 600)));
+  // two messages come from the test machine itself: a missing GL extension, and no fetch() over file://
+  page.on("console", (m) => !/KHR_parallel_shader_compile|URL scheme "file"/.test(m.text()) && (m.type() === "error" || /THREE\..*(error|warn)|WebGL/i.test(m.text())) && errors.push(m.text().slice(0, 600)));
   if (quality) await ctx.addInitScript((q) => { if (!localStorage.getItem("aetherfall.settings.v2")) localStorage.setItem("aetherfall.settings.v2", JSON.stringify({ quality: q, fps: 30 })); }, quality);
   if (init) await ctx.addInitScript(init);
   await page.goto(URL_);

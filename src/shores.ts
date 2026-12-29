@@ -1,6 +1,7 @@
 import { riverDist } from "./world";
 /** Instanced beach and headland scenery on the land added around the original square. */
 import * as T from "three";
+import { BatchSet, type Source } from "./render/instbatch";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Physics } from "./physics";
 import { height } from "./world";
@@ -54,7 +55,8 @@ export function createShores(scene: T.Scene, phys: Physics) {
     e = new T.Euler(),
     sv = new T.Vector3(),
     pv = new T.Vector3();
-  const sectors: { mesh: T.InstancedMesh; x: number; z: number; far: number }[] = [];
+  const sectors: { src: Source; x: number; z: number; far: number }[] = [];
+  const batches = new BatchSet();
   const place = (kind: keyof typeof geos, count: number, far: number, lo: number, hi: number, scale: [number, number], collide: number) => {
     const buckets: T.Matrix4[][] = Array.from({ length: 12 }, () => []);
     let n = 0;
@@ -76,6 +78,7 @@ export function createShores(scene: T.Scene, phys: Physics) {
       if (collide) phys.cyl(x, z, collide * s, y - 1, y + (kind === "palm" ? 5 * s : s * 0.55));
       n++;
     }
+    const meshes: T.InstancedMesh[] = [];
     for (const list of buckets) {
       if (!list.length) continue;
       const mesh = new T.InstancedMesh(geos[kind], mat, list.length);
@@ -84,8 +87,12 @@ export function createShores(scene: T.Scene, phys: Physics) {
       mesh.castShadow = kind === "palm" || kind === "rock";
       mesh.receiveShadow = true;
       scene.add(mesh);
-      sectors.push({ mesh, x: mesh.boundingSphere!.center.x, z: mesh.boundingSphere!.center.z, far });
+      meshes.push(mesh);
     }
+    batches.add(meshes, kind === "palm" || kind === "rock").forEach((src) => {
+      const c = src.m.boundingSphere!.center;
+      sectors.push({ src, x: c.x, z: c.z, far });
+    });
   };
   place("palm", 150, 210, 9, 34, [0.8, 1.35], 0.2);
   place("rock", 190, 190, -4, 60, [0.45, 1.7], 0.75);
@@ -95,9 +102,14 @@ export function createShores(scene: T.Scene, phys: Physics) {
   return {
     /** Distance culling; `k` shortens the range on low quality. */
     cull(x: number, z: number, k: number) {
-      for (const s of sectors) s.mesh.visible = Math.hypot(x - s.x, z - s.z) < s.far * k + 40;
+      for (let i = 0; i < sectors.length; i++) {
+        const s = sectors[i];
+        s.src.on = Math.hypot(x - s.x, z - s.z) < s.far * k + 40;
+      }
     },
+    batches,
     dispose() {
+      batches.dispose();
       Object.values(geos).forEach((g) => g.dispose());
       mat.dispose();
     },

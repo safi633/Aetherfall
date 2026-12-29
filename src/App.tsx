@@ -2,6 +2,7 @@
  * Screen flow: loading → title → main menu → playing ⇄ pause / map / settings / HUD editor / game over.
  * Gameplay only ever runs in fullscreen (or an installed fullscreen app).
  */
+import { same } from "./utils/same";
 import { Stats } from "./ui/Stats";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Maximize, Share, Smartphone, SquarePlus, Swords } from "lucide-react";
@@ -115,7 +116,7 @@ export default function App() {
       if (dead) return;
       try {
         game.current = createGame(canvas.current!, input, {
-          status: setStatus,
+          status: (next) => setStatus((prev) => (same(prev, next) ? prev : next)), // re-render only on change
           rest: () => {
             setPanel("rest");
             controls.current?.unlock();
@@ -314,6 +315,7 @@ export default function App() {
       setPanel("map");
       controls.current?.unlock();
     },
+    onMusicToggle: () => change({ ...settings, music: !settings.music }),
   };
   const layout = settings.hud[phone ? "phone" : "pc"];
   const inGame = phase === "play";

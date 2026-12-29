@@ -4,10 +4,12 @@
  * break-up when a kraken destroys one.
  */
 import * as T from "three";
+import { fastNormals } from "./render/normals";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Host, Beast } from "./beast";
 import { SEA, shoreR, waveAt } from "./isle";
 import { height } from "./world";
+import { beam, blocked, findBeach, grounding, halfLength, keelDistance, navigate, PILOTS, turnTo, type Boat, type Solid } from "./shipnav";
 import { wear, translucent, tornAlpha } from "./render/surfaces";
 
 const { sin, cos, atan2, hypot, max, min, PI } = Math;
@@ -104,8 +106,27 @@ function cloth(w: number, h: number, nx: number, ny: number, pin: (i: number, j:
     }
   const mesh = new T.Mesh(geo, mat);
   mesh.castShadow = true;
+  // links as flat arrays: destructuring them inside 43 passes per step allocated hundreds of KB per frame
+  const n = links.length,
+    LI = Int32Array.from(links, (l) => l[0] * 3),
+    LJ = Int32Array.from(links, (l) => l[1] * 3),
+    LEN = Float64Array.from(links, (l) => l[2] * 1.02),
+    WI = Float32Array.from(links, ([i, j]) => (pinned[i] ? 0 : pinned[j] ? 1 : 0.5)),
+    WJ = Float32Array.from(links, ([, j], k) => (pinned[j] ? 0 : 1 - WI[k]));
+  const relax = (a: Float32Array, onlyLong: boolean) => {
+    for (let k = 0; k < n; k++) {
+      const i = LI[k], j = LJ[k];
+      const x = a[j] - a[i], y = a[j + 1] - a[i + 1], z = a[j + 2] - a[i + 2];
+      const d = Math.sqrt(x * x + y * y + z * z) || 1;
+      if (onlyLong && d <= LEN[k]) continue;
+      const f = (d - LEN[k]) / d, wi = WI[k], wj = WJ[k];
+      a[i] += x * f * wi; a[i + 1] += y * f * wi; a[i + 2] += z * f * wi;
+      a[j] -= x * f * wj; a[j + 1] -= y * f * wj; a[j + 2] -= z * f * wj;
+    }
+  };
+  let shared: Float32Array | null = null;
   const step = (dt: number, t: number) => {
-    const a = p.array as Float32Array;
+    const a = shared ?? (p.array as Float32Array);
     for (let k = 0; k < p.count; k++) {
       if (pinned[k]) continue;
       const o = k * 3;
@@ -117,37 +138,54 @@ function cloth(w: number, h: number, nx: number, ny: number, pin: (i: number, j:
       a[o + 2] += (6.5 + 3 * sin(t * 2.3 + rest[o] * 1.7 + rest[o + 1])) * dt * dt;
       a[o + 1] -= 2 * dt * dt;
     }
-    for (let it = 0; it < 3; it++)
-      for (const [i, j, len] of links) {
-        const x = a[j * 3] - a[i * 3],
-          y = a[j * 3 + 1] - a[i * 3 + 1],
-          z = a[j * 3 + 2] - a[i * 3 + 2];
-        const d = Math.sqrt(x * x + y * y + z * z) || 1;
-        const f = (d - len * 1.02) / d;
-        const wi = pinned[i] ? 0 : pinned[j] ? 1 : 0.5,
-          wj = pinned[j] ? 0 : 1 - wi;
-        a[i * 3] += x * f * wi; a[i * 3 + 1] += y * f * wi; a[i * 3 + 2] += z * f * wi;
-        a[j * 3] -= x * f * wj; a[j * 3 + 1] -= y * f * wj; a[j * 3 + 2] -= z * f * wj;
-      }
+    for (let it = 0; it < 3; it++) relax(a, false);
     // hard stretch limit: only ever pulls over-long threads back to 4% above rest
-    for (let it = 0; it < 40; it++)
-      for (const [i, j, len] of links) {
-        const x = a[j * 3] - a[i * 3],
-          y = a[j * 3 + 1] - a[i * 3 + 1],
-          z = a[j * 3 + 2] - a[i * 3 + 2];
-        const d = Math.sqrt(x * x + y * y + z * z);
-        if (d <= len * 1.02) continue;
-        const f = (d - len * 1.02) / d;
-        const wi = pinned[i] ? 0 : pinned[j] ? 1 : 0.5,
-          wj = pinned[j] ? 0 : 1 - wi;
-        a[i * 3] += x * f * wi; a[i * 3 + 1] += y * f * wi; a[i * 3 + 2] += z * f * wi;
-        a[j * 3] -= x * f * wj; a[j * 3 + 1] -= y * f * wj; a[j * 3 + 2] -= z * f * wj;
-      }
+    for (let it = 0; it < 40; it++) relax(a, true);
+    if (shared) return; // the ship uploads its sail sheet once, after all sails moved
     p.needsUpdate = true;
     geo.computeVertexNormals();
   };
   for (let i = 0; i < 40; i++) step(1 / 30, i / 30);
-  return { mesh, step };
+  return {
+    mesh,
+    step,
+    /** Move into the shared sheet at the sail's place on the ship; the solver only uses differences. */
+    attach(view: Float32Array) {
+      const o = [mesh.position.x, mesh.position.y, mesh.position.z];
+      const a = p.array as Float32Array;
+      for (let i = 0; i < a.length; i++) {
+        view[i] = a[i] + o[i % 3];
+        prev[i] += o[i % 3];
+      }
+      shared = view;
+    },
+  };
+}
+
+/** One draw call for all of a ship's sails instead of one each. */
+function sailSheet(sails: ReturnType<typeof cloth>[], mat: T.Material) {
+  const geo = mergeGeometries(sails.map((c) => c.mesh.geometry))!;
+  const pos = geo.attributes.position as T.BufferAttribute;
+  let at = 0;
+  for (const c of sails) {
+    const n = c.mesh.geometry.attributes.position.count * 3;
+    c.attach((pos.array as Float32Array).subarray(at, at + n));
+    at += n;
+    c.mesh.geometry.dispose();
+  }
+  pos.setUsage(T.DynamicDrawUsage);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  geo.boundingSphere!.radius += 1.5; // room for the billow
+  const mesh = new T.Mesh(geo, mat);
+  mesh.castShadow = true;
+  return {
+    mesh,
+    update() {
+      pos.needsUpdate = true;
+      fastNormals(geo);
+    },
+  };
 }
 
 /** Voronoi partition of a surface: each triangle joins its nearest seed. */
@@ -183,7 +221,10 @@ function voronoi(geo: T.BufferGeometry, seeds: number) {
   });
 }
 
-export function createShips(scene: T.Scene, host: Host) {
+/** One boat in a save: x, z, yaw, hp, pilot, route angle, lane, timer, beach, seconds since sinking. */
+export type BoatSave = number[];
+
+export function createShips(scene: T.Scene, host: Host, solid: Solid = () => false) {
   const hull = hullGeo();
   const wood = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: T.DoubleSide });
   const sailMat = new T.MeshStandardMaterial({ color: 0xd8ccb0, roughness: 0.95, side: T.DoubleSide, emissive: 0x2a2418 });
@@ -201,7 +242,7 @@ export function createShips(scene: T.Scene, host: Host) {
   const lamp = new T.PointLight(0xffa040, 0, 22, 1.4);
   scene.add(lamp);
 
-  // five large and five small ships on autopilot, three small boats beached for the player
+  // five large and five small ships on autopilot, three small boats moored off the beach for the player
   const FLEET: [number, number, number, boolean][] = [
     [0.45, 1, 30, false], [2.55, 1, 30, false], [4.3, 1, 30, false], [1.35, 1, 46, false], [5.45, 1, 46, false],
     [0.0, 0.46, 17, false], [1.9, 0.46, 17, false], [3.3, 0.46, 17, false], [4.0, 0.46, 19, false], [5.9, 0.46, 17, false],
@@ -217,7 +258,6 @@ export function createShips(scene: T.Scene, host: Host) {
     const sail = (w: number, h: number, y: number, z: number) => {
       const c = cloth(w, h, 8, 6, (i, j) => j === 0 || (j === 6 && (i === 0 || i === 8)), n === 1 ? darkSail : sailMat);
       c.mesh.position.set(0, y, z + 0.25);
-      body.add(c.mesh);
       cloths.push(c);
     };
     let mast = 0;
@@ -226,6 +266,8 @@ export function createShips(scene: T.Scene, host: Host) {
       if (size === 1) sail(4.2, h * 0.3, h * 0.86 + 1 - h * 0.15, z);
       mast++;
     }
+    const sheet = sailSheet(cloths, n === 1 ? darkSail : sailMat);
+    body.add(sheet.mesh);
     const flag = cloth(3, 1.5, 9, 4, (i) => i === 0, n === 1 ? redFlag : darkSail);
     flag.mesh.rotation.y = -PI / 2;
     flag.mesh.position.set(0, 15.4, 2.5);
@@ -236,11 +278,37 @@ export function createShips(scene: T.Scene, host: Host) {
     root.scale.setScalar(size);
     scene.add(root);
     const rad0 = shoreR(cos(angle), sin(angle)) + off;
-    return { root, body, cloths, angle, size, off, beached, speed: 0, max: size === 1 ? 100 : 60, hp: size === 1 ? 100 : 60, sunk: 0, fire: 3 + (n % 5) * 1.3,
-      pieces: [] as { m: T.Mesh; v: T.Vector3; s: T.Vector3 }[], x: cos(angle) * rad0, z: sin(angle) * rad0, yaw: atan2(cos(angle), sin(angle)), y: SEA };
+    const s = { root, body, cloths, sheet, angle, size, off, auto: !beached, speed: 0, max: size === 1 ? 100 : 60, hp: size === 1 ? 100 : 60, sunk: 0, fire: 3 + (n % 5) * 1.3,
+      pieces: [] as { m: T.Mesh; v: T.Vector3; s: T.Vector3 }[], x: cos(angle) * rad0, z: sin(angle) * rad0, yaw: atan2(cos(angle), sin(angle)), y: SEA,
+      pilot: (beached ? "moored" : "route") as Boat["pilot"], lane: 0, timer: 0, stuck: 0, cool: 0, spot: 0, spots: [] as Boat["spots"] };
+    if (beached) {
+      // moor parallel to the shore, as close in as the whole hull still floats
+      s.yaw = atan2(-sin(angle), cos(angle));
+      let r = shoreR(cos(angle), sin(angle)) - 4;
+      while (grounding({ x: cos(angle) * r, z: sin(angle) * r, yaw: s.yaw }, size, solid) > 0 && r < 400) r += 0.5;
+      s.x = cos(angle) * (r + 0.3);
+      s.z = sin(angle) * (r + 0.3);
+    } else {
+      // two beaches on each lap; the first is just ahead
+      s.spots = [findBeach(angle + 0.12 + (n % 3) * 0.04, size, off, solid), findBeach(angle + PI + 0.12, size, off, solid)];
+    }
+    return s;
   });
   type Ship = (typeof ships)[number];
   let driven = -1;
+  const home = ships.map((s) => ({ x: s.x, z: s.z, yaw: s.yaw, angle: s.angle }));
+  /** Back to where the boat started, fit to sail. */
+  const rehome = (i: number) => {
+    const s = ships[i];
+    Object.assign(s, home[i], { pilot: s.auto ? "route" : "moored", lane: 0, timer: 0, stuck: 0, cool: 0, spot: 0, speed: 0 });
+  };
+  const mend = (s: Ship) => {
+    s.pieces.forEach((q) => { s.root.remove(q.m); q.m.geometry.dispose(); });
+    s.pieces.length = 0;
+    s.body.visible = true;
+    s.sunk = 0;
+    s.hp = s.max;
+  };
 
   /* harpoon: a heavy bolt on a visible line */
   const harpoon = new T.Mesh(new T.ConeGeometry(0.14, 1.6, 6).rotateX(PI / 2), new T.MeshStandardMaterial({ color: 0xc8ccd4, metalness: 0.8, roughness: 0.3 }));
@@ -264,16 +332,7 @@ export function createShips(scene: T.Scene, host: Host) {
   let flashT = 0,
     clothAcc = 0;
 
-  function place(s: Ship, t: number, dt: number, idx: number) {
-    if (!s.beached && idx !== driven) {
-      const dx = cos(s.angle), dz = sin(s.angle);
-      const rad = shoreR(dx, dz) + s.off;
-      s.angle += (dt * (s.size === 1 ? 2.2 : 3.4)) / rad;
-      s.x = dx * rad;
-      s.z = dz * rad;
-      const rn = shoreR(cos(s.angle + 0.02), sin(s.angle + 0.02)) + s.off;
-      s.yaw = atan2(cos(s.angle + 0.02) * rn - s.x, sin(s.angle + 0.02) * rn - s.z);
-    }
+  function place(s: Ship, t: number) {
     const L = 7 * s.size;
     // buoyancy from the four ends of the hull
     const fx = sin(s.yaw),
@@ -288,11 +347,13 @@ export function createShips(scene: T.Scene, host: Host) {
     s.body.rotation.set(-atan2(bow - aft, 2 * L), 0, atan2(port - star, 5 * s.size) * 0.8);
   }
 
-  function breakUp(s: Ship) {
+  function breakUp(s: Ship, quiet = false) {
     s.sunk = 0.001;
     s.body.visible = false;
-    host.sfx.crate();
-    host.sfx.slam();
+    if (!quiet) {
+      host.sfx.crate();
+      host.sfx.slam();
+    }
     for (const { g, mid } of voronoi(hull, 16)) {
       const m = new T.Mesh(g, wood);
       m.position.copy(mid);
@@ -319,31 +380,83 @@ export function createShips(scene: T.Scene, host: Host) {
   return {
     ships,
     get driven() { return driven; },
-    /** Index of a boardable beached boat within reach, or -1. */
-    boardable(x: number, z: number) {
-      return ships.findIndex((s) => s.beached && !s.sunk && hypot(x - s.x, z - s.z) < 6.5);
+    /** Index of the boat whose hull is within reach of (x, y, z), or -1. */
+    boardable(x: number, y: number, z: number) {
+      let best = -1,
+        near = 3.4;
+      for (let i = 0; i < ships.length; i++) {
+        const s = ships[i];
+        if (s.sunk || y > s.y + 2.5 + 3 * s.size) continue;
+        const d = keelDistance(x, z, s, halfLength(s)) - beam(s);
+        if (d < near) (near = d), (best = i);
+      }
+      return best;
     },
     board(i: number) {
       driven = i;
       ships[i].speed = 0;
+      ships[i].pilot = "helm";
     },
+    /** An autopilot boat goes back to its route; a player boat stays where it was left. */
     leave() {
-      if (driven >= 0) ships[driven].speed = 0;
+      const s = ships[driven];
+      if (s) {
+        s.speed = 0;
+        s.stuck = 0;
+        s.pilot = s.auto ? "back" : "moored";
+      }
       driven = -1;
     },
-    /** Throttle and rudder. The hull stops in shallows and the sea current turns it back. */
+    /** False far out, where the current would sweep a swimmer away. */
+    canLeave(i: number) {
+      const s = ships[i];
+      return hypot(s.x, s.z) - shoreR(s.x, s.z) < 50;
+    },
+    /** Where the helmsman stands. */
+    helm(i: number): [number, number, number] {
+      const s = ships[i];
+      const back = s.size === 1 ? 6.4 : 1.6;
+      return [s.x - sin(s.yaw) * back, s.y + (s.size === 1 ? 4.2 : 0.95), s.z - cos(s.yaw) * back];
+    },
+    /** A safe place to step off: the nearest dry ground beside the hull, else the water alongside. */
+    exitSpot(i: number): [number, number, boolean] {
+      const s = ships[i],
+        fx = sin(s.yaw), fz = cos(s.yaw), B = beam(s), L = halfLength(s);
+      const free = (x: number, z: number) =>
+        !solid(x, z, 0.6) && ships.every((o) => o.sunk || keelDistance(x, z, o, halfLength(o)) > beam(o) + 0.4);
+      for (const dry of [true, false])
+        for (let out = 0.9; out < (dry ? 7.5 : 14); out += 0.9)
+          for (const along of [0, 0.5, -0.5, 1, -1, 1.45, -1.45])
+            for (const side of [1, -1]) {
+              const d = Math.abs(along) > 1 ? side * (out - 0.9) : side * (B + out);
+              const x = s.x + fx * along * L + fz * d, z = s.z + fz * along * L - fx * d, h = height(x, z);
+              if (dry ? h > SEA - 0.55 && h < SEA + 3.5 && free(x, z) : h <= SEA - 0.55 && free(x, z)) return [x, z, dry];
+            }
+      return [s.x + fz * (B + 2), s.z - fx * (B + 2), false];
+    },
+    /** Throttle and rudder. No part of the hull can be driven onto land or into another ship. */
     steer(dt: number, throttle: number, turn: number) {
       const s = ships[driven];
       if (!s) return;
-      s.speed += (throttle * (throttle > 0 ? 13 : 5) - s.speed) * min(1, dt * 0.9);
-      s.yaw -= turn * dt * 1.1;
-      const nx = s.x + sin(s.yaw) * s.speed * dt, nz = s.z + cos(s.yaw) * s.speed * dt;
-      const ahead = s.speed >= 0 ? 3.5 : -3.5;
-      const depth = SEA - height(nx + sin(s.yaw) * ahead, nz + cos(s.yaw) * ahead);
-      if (depth > 0.35 || depth > SEA - height(s.x + sin(s.yaw) * ahead, s.z + cos(s.yaw) * ahead)) {
-        s.x = nx;
-        s.z = nz;
-      } else s.speed = 0;
+      s.speed += (throttle * (throttle > 0 ? (s.size === 1 ? 9 : 13) : 5) - s.speed) * min(1, dt * 0.9);
+      const yaw = s.yaw - turn * dt * (s.size === 1 ? 0.7 : 1.1);
+      const dx = sin(yaw) * s.speed * dt, dz = cos(yaw) * s.speed * dt;
+      const pen = grounding(s, s.size, solid);
+      const ok = (p: { x: number; z: number; yaw: number }) => grounding(p, s.size, solid) <= pen + 1e-6 && !blocked(s, p, ships);
+      const full = { x: s.x + dx, z: s.z + dz, yaw };
+      if (ok(full)) Object.assign(s, full);
+      else {
+        const straight = { x: s.x + sin(s.yaw) * s.speed * dt, z: s.z + cos(s.yaw) * s.speed * dt, yaw: s.yaw };
+        const spin = { x: s.x, z: s.z, yaw };
+        // turning against a bank or hull also eases away from it, so a boat can always work itself free
+        const ease = [1, -1].map((k) => ({ x: s.x + cos(s.yaw) * k * dt * 1.5 * Math.abs(turn), z: s.z - sin(s.yaw) * k * dt * 1.5 * Math.abs(turn), yaw }));
+        if (ok(straight)) Object.assign(s, straight);
+        else {
+          s.speed = 0;
+          if (ok(spin)) s.yaw = yaw;
+          else if (turn) Object.assign(s, ease.find(ok) ?? {});
+        }
+      }
       const r = hypot(s.x, s.z), lim = shoreR(s.x, s.z) + 75;
       if (r > lim) {
         s.x *= lim / r;
@@ -351,24 +464,37 @@ export function createShips(scene: T.Scene, host: Host) {
         host.say("The current will not let you sail further", 1.5);
       }
     },
+    snapshot(): BoatSave[] {
+      const n = (v: number) => Math.round(v * 100) / 100;
+      return ships.map((s) => [n(s.x), n(s.z), n(turnTo(0, s.yaw, PI)), n(s.hp), PILOTS.indexOf(s.pilot), n(turnTo(0, s.angle, PI)), n(s.lane), n(s.timer), s.spot, n(s.sunk)]);
+    },
+    restore(data: BoatSave[]) {
+      data.slice(0, ships.length).forEach((d, i) => {
+        const s = ships[i];
+        const [x, z, yaw, hp, pilot, angle, lane, timer, spot, sunk] = d;
+        let p = PILOTS[pilot] ?? s.pilot;
+        if (p === "held" || (p === "helm" && i !== driven)) p = s.auto ? "back" : "moored";
+        if (!s.auto && p !== "moored" && p !== "helm") p = "moored";
+        Object.assign(s, { x, z, yaw, angle, lane, timer, pilot: p, spot: s.spots[spot] ? spot : 0, hp: min(s.max, hp), stuck: 0, cool: 15 });
+        if (sunk > 0) {
+          breakUp(s, true);
+          s.sunk = min(59, sunk);
+        }
+      });
+    },
     /** Player weapons, aimed along (dx, dz); nearby monsters in that direction are tracked. */
     /** Menu cinematic: hold one ship beside a kraken, then put everything back. */
     stage(i: number, x: number, z: number) {
       const s = ships[i];
       if (s.sunk) return;
-      s.beached = true;
+      s.pilot = "held";
       s.x = x;
       s.z = z;
       s.hp = 52;
     },
     unstage(i: number) {
-      const s = ships[i];
-      s.beached = false;
-      s.pieces.forEach((q) => { s.root.remove(q.m); q.m.geometry.dispose(); });
-      s.pieces.length = 0;
-      s.body.visible = true;
-      s.sunk = 0;
-      s.hp = s.max;
+      mend(ships[i]);
+      rehome(i);
     },
     fireWeapon(kind: "cannon" | "harpoon", dx: number, dz: number, targets: Beast[]) {
       const s = ships[driven];
@@ -457,26 +583,21 @@ export function createShips(scene: T.Scene, host: Host) {
             q.m.rotation.z += q.s.z * dt * 2;
           }
           if (s.sunk > 60) {
-            s.pieces.forEach((q) => { s.root.remove(q.m); q.m.geometry.dispose(); });
-            s.pieces.length = 0;
-            s.body.visible = true;
-            s.sunk = 0;
-            s.hp = s.max;
-            if (s.beached) {
-              const r = shoreR(cos(s.angle), sin(s.angle)) + s.off;
-              s.x = cos(s.angle) * r;
-              s.z = sin(s.angle) * r;
-              s.yaw = atan2(cos(s.angle), sin(s.angle));
-            }
+            mend(s);
+            rehome(i);
           }
           continue;
         }
-        place(s, t, dt, i);
+        navigate(s, min(dt, 0.1), ships, solid);
+        place(s, t);
         const d = hypot(px - s.x, pz - s.z);
         s.root.visible = d < 260; // distance culling
         if (d < bd) { bd = d; best = s; }
-        if (i === driven || s.beached) { if (i === driven || d < 90) s.cloths.forEach((c) => simulate && c.step(1 / 30, t + i)); continue; }
-        if (simulate && d < 110) s.cloths.forEach((c) => c.step(1 / 30, t + i));
+        if (simulate && d < (i === driven ? Infinity : !s.auto ? 90 : 110)) {
+          for (let k = 0; k < s.cloths.length; k++) s.cloths[k].step(1 / 30, t + i);
+          s.sheet.update();
+        }
+        if (i === driven || !s.auto) continue;
         s.fire -= dt;
         const foe = targets.find((k) => !k.dead && k.engaged && hypot(k.pos.x - s.x, k.pos.z - s.z) < 55);
         const b = balls.find((q) => q.life <= 0);
@@ -515,7 +636,10 @@ export function createShips(scene: T.Scene, host: Host) {
     },
     reset() {
       driven = -1;
-      ships.forEach((s) => (s.sunk ? (s.sunk = 61) : (s.hp = s.max)));
+      ships.forEach((s, i) => {
+        mend(s);
+        rehome(i);
+      });
     },
     dispose() {
       hull.dispose();

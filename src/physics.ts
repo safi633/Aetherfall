@@ -232,9 +232,16 @@ export class Physics {
   rayFree(ax: number, ay: number, az: number, bx: number, by: number, bz: number, stepLen = 0.3) {
     const len = hypot(bx - ax, by - ay, bz - az);
     const n = Math.max(1, Math.ceil(len / stepLen));
+    // gather the nearby colliders once for the whole segment, then test each sample against them
+    const l = this.near((ax + bx) / 2, (az + bz) / 2, Math.max(Math.abs(bx - ax), Math.abs(bz - az)) / 2 + 0.1);
     for (let i = 1; i <= n; i++) {
       const t = i / n;
-      if (this.solidAt(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)) return (i - 1) / n;
+      const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t;
+      if (y < height(x, z)) return (i - 1) / n;
+      for (let k = 0; k < l.length; k++) {
+        const c = l[k];
+        if (c.on && y > c.y0 && this.contains(c, x, z, 0) && y < this.top(c, x, z)) return (i - 1) / n;
+      }
     }
     return 1;
   }

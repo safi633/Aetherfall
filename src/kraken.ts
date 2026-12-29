@@ -4,6 +4,7 @@
  * landed, which is the moment to strike it.
  */
 import * as T from "three";
+import { fastNormals } from "./render/normals";
 import type { Beast, Host } from "./beast";
 import { SEA, shoreR } from "./isle";
 import { height } from "./world";
@@ -125,10 +126,11 @@ export function createKraken(scene: T.Scene, host: Host, angle: number, name: st
       }
     }
     p.needsUpdate = true;
-    a.geo.computeVertexNormals();
+    fastNormals(a.geo);
   };
   arms.forEach((a) => tube(a));
 
+  const spheres: { p: T.Vector3; r: number }[] = [];
   const beast: Beast = {
     name,
     max: 240,
@@ -137,15 +139,19 @@ export function createKraken(scene: T.Scene, host: Host, angle: number, name: st
     get engaged() { return engaged && hp > 0; },
     pos: home.clone(),
     hitSpheres() {
-      const out = [{ p: new T.Vector3(home.x, root.position.y + 1.5, home.z), r: 3.6 }];
-      for (const a of arms) for (let i = 7; i <= SEG; i += 2) out.push({ p: a.pts[i].clone(), r: 0.9 });
-      return out;
+      let n = 0;
+      const put = (x: number, y: number, z: number, r: number) => {
+        const s = (spheres[n++] ??= { p: new T.Vector3(), r });
+        s.p.set(x, y, z);
+      };
+      put(home.x, root.position.y + 1.5, home.z, 3.6);
+      for (const a of arms) for (let i = 7; i <= SEG; i += 2) put(a.pts[i].x, a.pts[i].y, a.pts[i].z, 0.9);
+      return spheres;
     },
     damage(d: number) {
       if (hp <= 0) return false;
       hp = max(0, hp - d);
       flash = 0.15;
-      host.sfx.hit();
       if (hp <= 0) {
         host.say(name + " sinks into the deep", 4);
         host.sfx.roar(0.5);

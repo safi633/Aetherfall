@@ -170,6 +170,8 @@ export function createWyrm(scene: T.Scene, host: Host, phys: Physics, onSlain: (
   };
   const B = (n: string) => bones.get(n)!;
 
+  const SPHERES = [["root", 2.4], ["head", 1.3], ["neck1", 1.3], ["tail1", 1.2], ["legFL", 1.1], ["legFR", 1.1]] as const;
+  const spheres = SPHERES.map(([, r]) => ({ p: new T.Vector3(), r }));
   const beast: Beast = {
     name: "Ember Wyrm",
     max: MAX,
@@ -179,13 +181,13 @@ export function createWyrm(scene: T.Scene, host: Host, phys: Physics, onSlain: (
     pos,
     hitSpheres() {
       body.updateMatrixWorld(true);
-      return ([["root", 2.4], ["head", 1.3], ["neck1", 1.3], ["tail1", 1.2], ["legFL", 1.1], ["legFR", 1.1]] as const).map(([n, r]) => ({ p: B(n).getWorldPosition(new T.Vector3()), r }));
+      for (let i = 0; i < SPHERES.length; i++) B(SPHERES[i][0]).getWorldPosition(spheres[i].p);
+      return spheres;
     },
     damage(d: number) {
       if (state === "dead") return false;
       hp = max(0, hp - d);
       flash = 0.12;
-      host.sfx.hit();
       disturb();
       if (hp <= 0) {
         state = "dead";

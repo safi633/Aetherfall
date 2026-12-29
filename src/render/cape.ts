@@ -7,6 +7,7 @@
  * - back, hips, legs and shield colliders that always push towards the back
  */
 import * as T from "three";
+import { fastNormals } from "./normals";
 import type { Rig } from "../models";
 
 export const CAPE_STEP = 1 / 120;
@@ -234,7 +235,7 @@ export function createCape(scene: T.Scene) {
     const a = geo.attributes.position;
     for (let k = 0; k < N; k++) a.setXYZ(k, P[k].x, P[k].y, P[k].z);
     a.needsUpdate = true;
-    geo.computeVertexNormals();
+    fastNormals(geo);
   }
 
   return {
