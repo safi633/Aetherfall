@@ -344,7 +344,7 @@ export function createShips(scene: T.Scene, host: Host, solid: Solid = () => fal
     s.y = SEA + (bow + aft + port + star) / 4;
     s.root.position.set(s.x, s.y + 0.35 * s.size, s.z);
     s.root.rotation.y = s.yaw;
-    s.body.rotation.set(-atan2(bow - aft, 2 * L), 0, atan2(port - star, 5 * s.size) * 0.8);
+    s.body.rotation.set(-atan2(bow - aft, 2 * L) * 0.35, 0, atan2(port - star, 5 * s.size) * 0.28);
   }
 
   function breakUp(s: Ship, quiet = false) {

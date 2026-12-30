@@ -22,7 +22,7 @@ import { createCitadel } from "./citadel";
 import { createWyrm } from "./wyrm";
 import { sunDirection } from "./nature";
 import { createHalos } from "./halos";
-import { castleMaterials } from "./castle";
+import { castleMaterials, paneMaterial } from "./castle";
 import type { Beast, Host } from "./beast";
 import { CITADEL } from "./isle";
 import { CURRENT, SEEN_CELL, SEEN_N, MAP_HALF, shoreR } from "./isle";
@@ -217,6 +217,15 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     return made;
   };
   const land = streamed(() => packed(() => landscape(scene, false)));
+  const panePoints: T.Vector3[] = [];
+  for (const castle of land.castles) {
+    castle.group.updateWorldMatrix(true, true);
+    castle.group.traverse((o) => {
+      if (!(o instanceof T.Mesh) || o.material !== paneMaterial) return;
+      const p = o.geometry.attributes.position;
+      for (let i = 0; i < p.count; i++) panePoints.push(o.localToWorld(new T.Vector3(p.getX(i), p.getY(i), p.getZ(i))));
+    });
+  }
   const gorge = packed(() => createGorge(scene, land.phys));
   const phys = land.phys;
   land.water.uniforms.uRefr.value = refraction.texture;
@@ -1639,10 +1648,23 @@ export function createGame(canvas: HTMLCanvasElement, input: Input, hooks: Hooks
     warmSky = new T.Color(0xffdfc0),
     warmGround = new T.Color(0xb08a6a);
   const climate = new T.Color(0xe6d2bf);
+  let paneCheck = 0, paneDistance = Infinity;
   function atmosphere(dt: number) {
     const inside = phys.ceilingAt(x, z, heroMover.y, 1.8) - heroMover.y < 8 ? 1 : 0;
     indoor += (inside - indoor) * min(1, 3 * dt);
     const sky = skyAt(tod, climate);
+    paneCheck -= dt;
+    if (paneCheck <= 0) {
+      paneCheck = 0.18;
+      paneDistance = Infinity;
+      const eyeY = heroMover.y + 1.3;
+      for (const p of panePoints) {
+        const dx = p.x - x, dy = p.y - eyeY, dz = p.z - z;
+        paneDistance = min(paneDistance, dx * dx + dy * dy + dz * dz);
+      }
+    }
+    const paneDistanceFade = T.MathUtils.smoothstep(Math.sqrt(paneDistance), 0.8, 30);
+    paneMaterial.opacity = sky.night * 0.85 * (1 - indoor) * paneDistanceFade;
     ENV[0] = snowCover;
     ENV[1] = sky.night;
     hemi.intensity = sky.hemiPower + indoor * 0.35; // bounce light indoors, warmed by the lanterns

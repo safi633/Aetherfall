@@ -1,8 +1,7 @@
 /**
  * The Ivory Citadel: the supplied castle model (shape and colours unchanged) on
  * the southern headland. Its solid walls are derived from the model itself; the
- * gate passage is opened and fitted with automatic doors, and two furnished
- * halls with stairs stand in the courtyard.
+ * gate passage is opened and fitted with automatic doors.
  */
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -12,7 +11,7 @@ import { Door, castleMaterials } from "./castle";
 import type { Physics } from "./physics";
 import { CITADEL } from "./isle";
 
-const GRID = 40,
+const GRID = 96,
   FLOOR = 0.063; // courtyard floor, as a fraction of the model's height
 
 export function createCitadel(scene: T.Scene, phys: Physics) {
@@ -59,11 +58,6 @@ export function createCitadel(scene: T.Scene, phys: Physics) {
   // model (x,z) -> world
   const WX = (mz: number) => CITADEL.x + mz * S,
     WZ = (mx: number) => CITADEL.z - mx * S;
-  const halls = [
-    { x0: -15, x1: -7, z0: 137, z1: 147, door: 1 },
-    { x0: 6, x1: 14, z0: 134.5, z1: 141.5, door: -1 },
-  ];
-
   /* ---- collision from the height grid (runs merged along each row) ---- */
   const cu = ext[0] / GRID,
     cw = ext[2] / GRID;
@@ -72,9 +66,6 @@ export function createCitadel(scene: T.Scene, phys: Physics) {
     const u = (i + 0.5) / GRID,
       w = (k + 0.5) / GRID;
     if (corridor(u, w)) return 0;
-    const x = WX(data.min[2] + w * ext[2]),
-      z = WZ(data.min[0] + u * ext[0]);
-    if (halls.some((r) => x > r.x0 - 1.5 && x < r.x1 + 1.5 && z > r.z0 - 1.5 && z < r.z1 + 1.5)) return 0;
     return h > FLOOR + 0.05 ? Math.round((h - FLOOR) * ext[1] * S) : 0;
   };
   for (let k = 0; k < GRID; k++)
@@ -90,7 +81,7 @@ export function createCitadel(scene: T.Scene, phys: Physics) {
       i = j;
     }
 
-  /* ---- gate, halls, stairs ---- */
+  /* ---- gate ---- */
   const mats = castleMaterials();
   const parts: Record<"stone" | "wood" | "glow", T.BufferGeometry[]> = { stone: [], wood: [], glow: [] };
   const lights: T.Vector3[] = [];
@@ -105,54 +96,11 @@ export function createCitadel(scene: T.Scene, phys: Physics) {
     parts[m].push(g);
     if (col) phys.box((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2, 0, a, b);
   };
-  const leaf = (w: number, h: number, x: number, z: number, alongX: boolean, side: number) => {
-    const g = new T.Group();
-    g.position.set(x, y0, z);
-    const m = new T.Mesh(new T.BoxGeometry(alongX ? w : 0.18, h, alongX ? 0.18 : w), mats.door);
-    m.position.set(alongX ? side * w * 0.5 : 0, h / 2, alongX ? 0 : side * w * 0.5);
-    m.castShadow = true;
-    g.add(m);
-    scene.add(g);
-    return g;
-  };
   // main gate
   const gx = WX(data.min[2] + 0.525 * ext[2]),
     gz = WZ(data.min[0] + 0.84 * ext[0]);
-  const l = leaf(2.3, 4.4, gx - 2.3, gz, true, 1),
-    r = leaf(2.3, 4.4, gx + 2.3, gz, true, -1);
-  doors.push(new Door(gx, y0, gz, "Citadel Gate", phys.box(gx, gz, 2.4, 0.25, 0, y0, y0 + 4.4), (o) => { l.rotation.y = o * 1.6; r.rotation.y = -o * 1.6; }));
   lights.push(new T.Vector3(gx - 2.8, y0 + 3.2, gz - 0.8), new T.Vector3(gx + 2.8, y0 + 3.2, gz - 0.8));
 
-  halls.forEach((h, n) => {
-    const tall = n === 0 ? 7.4 : 4;
-    const { x0, x1, z0, z1 } = h;
-    const zm = (z0 + z1) / 2;
-    const dx = h.door > 0 ? x1 : x0;
-    box(x0 - 0.3, x1 + 0.3, y0 - 0.2, y0 + 0.02, z0 - 0.3, z1 + 0.3, 0x8d8272, "stone", false);
-    box(x0 - 0.2, x1 + 0.2, y0, y0 + tall, z0 - 0.2, z0 + 0.2, 0xd8ccb2);
-    box(x0 - 0.2, x1 + 0.2, y0, y0 + tall, z1 - 0.2, z1 + 0.2, 0xd8ccb2);
-    const far = h.door > 0 ? x0 : x1;
-    box(far - 0.2, far + 0.2, y0, y0 + tall, z0, z1, 0xd8ccb2);
-    box(dx - 0.2, dx + 0.2, y0, y0 + tall, z0, zm - 1.1, 0xd8ccb2);
-    box(dx - 0.2, dx + 0.2, y0, y0 + tall, zm + 1.1, z1, 0xd8ccb2);
-    box(dx - 0.2, dx + 0.2, y0 + 3, y0 + tall, zm - 1.1, zm + 1.1, 0xd8ccb2);
-    const d = leaf(2.2, 3, dx, zm - 1.1, false, 1);
-    doors.push(new Door(dx, y0, zm, n ? "Armoury" : "Great Hall", phys.box(dx, zm, 0.2, 1.1, 0, y0, y0 + 3), (o) => (d.rotation.y = -h.door * o * 1.65)));
-    for (const z of [z0 + 1.6, z1 - 1.6]) {
-      box(dx + h.door * 0.21, dx + h.door * 0.26, y0 + 1.5, y0 + 2.8, z - 0.45, z + 0.45, 0xffb45a, "glow", false);
-      lights.push(new T.Vector3(dx + h.door * 0.6, y0 + 2.2, z));
-    }
-    lights.push(new T.Vector3(dx + h.door * 0.6, y0 + 3.5, zm));
-    for (let m = x0; m < x1; m += 1.6) for (const z of [z0, z1]) box(m, m + 0.8, y0 + tall, y0 + tall + 0.7, z - 0.2, z + 0.2, 0xc9bda2);
-    box((x0 + x1) / 2 - 1.2, (x0 + x1) / 2 + 1.2, y0, y0 + 0.9, z0 + 1.2, z0 + 2.2, 0x8d5f38, "wood");
-    if (n === 0) {
-      // ten steps up the far wall, then an upper floor with a gallery
-      for (let i = 0; i < 10; i++) box(x0 + 0.2, x0 + 2, y0, y0 + (i + 1) * 0.36, z1 - 2 - i * 0.6, z1 - 1.4 - i * 0.6, 0xb9ad94);
-      box(x0 + 2, x1 - 0.2, y0 + 3.35, y0 + 3.6, z0 + 0.2, z1 - 0.2, 0x9a754a, "wood");
-      box(x0 + 0.2, x0 + 2, y0 + 3.35, y0 + 3.6, z0 + 0.2, z1 - 7.4, 0x9a754a, "wood");
-      box(x0 + 3, x0 + 4.4, y0 + 3.6, y0 + 4.3, z0 + 0.6, z0 + 1.6, 0x8d5f38, "wood");
-    }
-  });
   /* ---- windows on the outer walls, warm at night ---- */
   for (const sx of [-1, 1])
     for (const mx of [-0.3, -0.16, -0.02, 0.12, 0.26]) lights.push(new T.Vector3(WX(sx * 0.452), y0 + 3.4, WZ(mx)));

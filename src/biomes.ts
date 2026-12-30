@@ -3,7 +3,6 @@
  * footprints, hazards and night lighting.
  */
 import * as T from "three";
-import { paneMaterial } from "./castle";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Particles } from "./fx";
 import { batch, part } from "./models";
@@ -535,7 +534,6 @@ export function createBiomes(scene: T.Scene, phys: Physics, spots: Spot[]) {
       lavaWeather(dt, px, pz, low);
       pondWater.uniforms.uTime.value = t;
       lampMat.color.setRGB(1, 0.62, 0.28).multiplyScalar(0.55 + 2.4 * night);
-      paneMaterial.opacity = night * 0.85;
       castleMaterials().glow.color.setRGB(1.9, 1.7, 1.5).multiplyScalar(0.8 + 0.75 * night);
       for (let i = 0; i < flames.length; i++) flames[i].scale.y = flames[i].userData.h * (1 + 0.22 * sin(t * 9 + i * 2));
       for (const p of prints)

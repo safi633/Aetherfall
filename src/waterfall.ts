@@ -27,8 +27,13 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
   const root = new T.Group();
   const out = new T.Vector2(-0.5, 0.87).normalize(); // side of the isle it pours from
   const side = new T.Vector2(-out.y, out.x);
-  const lipX = isle.x + out.x * isle.w * 0.99,
-    lipZ = isle.z + out.y * isle.w * 0.99,
+  // Match the Eastwatch turf rim's radial shaping (islandGeometry seed 57),
+  // so the waterfall begins at the visible cliff edge instead of just beyond it.
+  const rimAngle = Math.atan2(out.y, out.x),
+    rimScale = 1 + 0.05 * Math.sin(rimAngle * 5 + 57) + 0.03 * Math.sin(rimAngle * 11),
+    lipR = isle.w * rimScale + 0.4,
+    lipX = isle.x + out.x * lipR,
+    lipZ = isle.z + out.y * lipR,
     drop = isle.y - level;
   const geos: T.BufferGeometry[] = [],
     mats: T.Material[] = [];
@@ -49,11 +54,9 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
 
   /* a continuous core sheet with faster strands over it, both along a falling arc.
      Ribbons widen with camera distance so the fall never thins to nothing. */
-  const ribbonVert = /* glsl */ `attribute float aPhase; attribute vec3 aOff; varying vec2 vUv; varying float vPh;
+  const ribbonVert = /* glsl */ `attribute float aPhase; varying vec2 vUv; varying float vPh;
     void main(){ vUv = uv; vPh = aPhase; vec3 p = position;
       float fall = 1.0 - uv.y;
-      float grow = clamp((distance(cameraPosition, p) - 25.0) / 60.0, 0.0, 1.6);
-      p += aOff * grow;
       p.x += sin(uTime*3.1 + uv.y*17.0 + aPhase*6.0) * 0.22 * fall;
       p.z += cos(uTime*2.3 + uv.y*13.0 + aPhase*4.0) * 0.22 * fall;
       vec4 mvPosition = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mvPosition;
@@ -70,7 +73,7 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
       float edge = smoothstep(0.0, ${core ? "0.22" : "0.28"}, vUv.x) * smoothstep(1.0, ${core ? "0.78" : "0.72"}, vUv.x);
       float a = edge * ${core ? "(0.62 + 0.33 * smoothstep(0.3, 0.7, n))" : "smoothstep(0.22, 0.68, n + (vUv.y - 0.6) * 0.2) * 0.95"};
       // rounded off where it leaves the rock and where it meets the lake
-      a *= smoothstep(1.0, 0.985, vUv.y) * smoothstep(0.0, 0.025, vUv.y);
+      a *= smoothstep(1.0, 0.997, vUv.y) * smoothstep(0.0, 0.025, vUv.y);
       if (a < 0.02) discard;
       vec3 col = mix(vec3(0.09, 0.34, 0.56), vec3(0.9, 0.96, 1.0), smoothstep(0.28, 0.74, n));
       gl_FragColor = vec4(col * uTint * uLight, a);
@@ -79,21 +82,18 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
       ${HAZE}
     }`,
     );
-  const ribbon = (mat: T.ShaderMaterial, phase: number, width: number, widen: number, offset: number, arc: number, order: number) => {
+  const ribbon = (mat: T.ShaderMaterial, phase: number, width: number, offset: number, arc: number, order: number, lipExtra = 0) => {
     const g = new T.PlaneGeometry(1, 1, 4, 48);
     const p = g.attributes.position,
       uv = g.attributes.uv;
-    const off = new Float32Array(p.count * 3);
     for (let k = 0; k < p.count; k++) {
       const u = uv.getX(k),
         d = 1 - uv.getY(k); // 0 at the lip
       const reach = Math.sqrt(d) * arc; // ballistic arc
-      const spread = (u - 0.5) * width * (1 + d * widen) + offset * (1 + d * 0.5);
-      p.setXYZ(k, lipX + out.x * reach + side.x * spread, isle.y - 0.1 - d * drop, lipZ + out.y * reach + side.y * spread);
-      off[k * 3] = side.x * spread;
-      off[k * 3 + 2] = side.y * spread;
+      const lipWidth = width + lipExtra * (1 - Math.min(1, d / 0.015));
+      const spread = (u - 0.5) * lipWidth + offset;
+      p.setXYZ(k, lipX + out.x * reach + side.x * spread, isle.y + 0.042 - d * drop, lipZ + out.y * reach + side.y * spread);
     }
-    g.setAttribute("aOff", new T.BufferAttribute(off, 3));
     g.setAttribute("aPhase", new T.BufferAttribute(new Float32Array(p.count).fill(phase), 1));
     g.computeBoundingSphere();
     g.boundingSphere!.radius += 6; // room for the distance widening
@@ -102,14 +102,15 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
     mesh.renderOrder = order;
     root.add(mesh);
   };
-  ribbon(ribbonMat(true), 0.11, 2.8, 0.9, 0, 2.1, 2);
+  ribbon(ribbonMat(true), 0.11, 2.8, 0, 2.3, 2, 1.4);
   const strandMat = ribbonMat(false);
-  [-1.35, -0.7, -0.1, 0.55, 1.2].forEach((o, i) => ribbon(strandMat, i * 0.37, 0.62 + (i % 3) * 0.22, 1.6, o, 1.9 + (i % 2) * 0.7, 2.1));
+  [-1.35, -0.7, -0.1, 0.55, 1.2].forEach((o, i) => ribbon(strandMat, i * 0.37, 0.62 + (i % 3) * 0.22, o, 2.3, 2.1));
 
   /* spring pool and the channel that feeds the lip */
   // the source pool sits towards the lip, leaving the rest of the isle for the keep
-  const srcX = isle.x + out.x * isle.w * 0.68,
-    srcZ = isle.z + out.y * isle.w * 0.68,
+  const srcR = isle.w * 0.68,
+    srcX = isle.x + out.x * srcR,
+    srcZ = isle.z + out.y * srcR,
     poolY = isle.y + 0.04;
   // its own small planar reflection (drawn by the game only when the camera is close)
   const reflect = {
@@ -176,8 +177,8 @@ export function createWaterfall(scene: T.Scene, isle: { x: number; y: number; z:
   });
   mats.push(poolMat);
   const pool = new T.CircleGeometry(2.3, 28).rotateX(-Math.PI / 2).translate(srcX, poolY, srcZ);
-  const run = isle.w * 0.31 + 0.02;
-  const channel = new T.PlaneGeometry(2.4, run - 2.1).rotateX(-Math.PI / 2).rotateY(Math.atan2(out.x, out.y));
+  const run = lipR - srcR;
+  const channel = new T.PlaneGeometry(2.8, run - 2.1).rotateX(-Math.PI / 2).rotateY(Math.atan2(out.x, out.y));
   channel.translate(srcX + out.x * (2.1 + run) * 0.5, poolY + 0.002, srcZ + out.y * (2.1 + run) * 0.5);
   geos.push(pool, channel);
   const poolMeshes = [new T.Mesh(pool, poolMat), new T.Mesh(channel, poolMat)];

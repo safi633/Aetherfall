@@ -127,12 +127,12 @@ export function landscape(scene: T.Scene, light: boolean): Land {
   const castles: CastleResult[] = [];
   realms.forEach((r, i) => {
     if (i < 4) {
-      castles.push(buildCastle(phys, { index: i, x: r.x, y: castleBase(i), z: r.z, scale: 1, curtain: true }));
+      castles.push(buildCastle(phys, { index: i, x: r.x, y: castleBase(i), z: r.z, scale: 1, curtain: true, panes: true }));
     } else {
-      castles.push(buildCastle(phys, { index: 4, x: 31, y: SKY_Y, z: -26.5, scale: 0.8, curtain: false }));
+      castles.push(buildCastle(phys, { index: 4, x: 31, y: SKY_Y, z: -26.5, scale: 0.8, curtain: false, panes: true }));
     }
   });
-  castles.push(buildCastle(phys, { index: 1, x: keep.x, y: keep.y, z: keep.z + 1, scale: 0.8, curtain: false }));
+  castles.push(buildCastle(phys, { index: 1, x: keep.x, y: keep.y, z: keep.z + 1, scale: 0.8, curtain: false, panes: true }));
   castles.push(buildCastle(phys, { index: 0, x: FALL_KEEP.x, y: FALL_KEEP.y, z: FALL_KEEP.z, scale: FALL_KEEP.s, curtain: false, panes: true }));
   castles.forEach((c) => scene.add(c.group));
   // distance detail with hysteresis: far keeps drop their shadows and chest lids
@@ -565,9 +565,6 @@ export function landscape(scene: T.Scene, light: boolean): Land {
   const ringGeo = new T.TorusGeometry(0.95, 0.07, 8, 28).rotateX(PI / 2);
   const discGeo = new T.CylinderGeometry(0.85, 0.85, 0.06, 24);
   const baseGeo = new T.CylinderGeometry(1.1, 1.25, 0.32, 20);
-  const beaconGeo = new T.CylinderGeometry(0.16, 0.7, 8, 10, 1, true);
-  const beaconMat = new T.MeshBasicMaterial({ color: 0x66ffcc, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending });
-  disposables.push(beaconGeo, beaconMat);
   function landingNear(n: (typeof islands)[number], ux: number, uz: number) {
     for (let f = 0.8; f > 0.25; f -= 0.06) {
       const x = n.x + ux * n.w * f,
@@ -597,9 +594,7 @@ export function landscape(scene: T.Scene, light: boolean): Land {
     disc.position.y = 0.34;
     const ring = new T.Mesh(ringGeo, padGlow);
     ring.position.y = 0.45;
-    const beacon = new T.Mesh(beaconGeo, beaconMat);
-    beacon.position.y = 4.4;
-    g.add(base, disc, ring, beacon);
+    g.add(base, disc, ring);
     scene.add(g);
     phys.cyl(d.px, d.pz, 1.1, y - 1, y + 0.34, "pad");
     pads.push({ x: d.px, y: y + 0.34, z: d.pz, tx, ty: d.ty, tz, ring, disc, cool: 0 });
